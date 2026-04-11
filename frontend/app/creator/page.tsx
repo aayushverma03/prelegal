@@ -2,41 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, type ChatMessage, type ChatState } from "@/lib/api";
-import type { MndaInput, MndaSection } from "@/lib/mnda-template";
-import { downloadMndaPdf } from "@/lib/pdf";
-
-type FieldStatus = { label: string; filled: boolean };
-
-const REQUIRED_FIELDS: Array<{
-  label: string;
-  get: (i: MndaInput) => string;
-}> = [
-  { label: "Party 1 company", get: (i) => i.party1.company },
-  { label: "Party 1 signatory", get: (i) => i.party1.signatoryName },
-  { label: "Party 1 title", get: (i) => i.party1.title },
-  { label: "Party 1 address", get: (i) => i.party1.address },
-  { label: "Party 2 company", get: (i) => i.party2.company },
-  { label: "Party 2 signatory", get: (i) => i.party2.signatoryName },
-  { label: "Party 2 title", get: (i) => i.party2.title },
-  { label: "Party 2 address", get: (i) => i.party2.address },
-  { label: "Purpose", get: (i) => i.purpose },
-];
-
-function fieldStatus(input: MndaInput): FieldStatus[] {
-  return REQUIRED_FIELDS.map((f) => ({ label: f.label, filled: Boolean(f.get(input)) }));
-}
-
-function slugify(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-}
-
-function downloadFilename(input: MndaInput): string {
-  const slug =
-    slugify([input.party1.company, input.party2.company].filter(Boolean).join("-")) ||
-    "mutual-nda";
-  return `${slug}-mnda.pdf`;
-}
+import {
+  api,
+  type ChatMessage,
+  type ChatState,
+  type FieldSpec,
+  type Section,
+} from "@/lib/api";
+import { downloadDocumentPdf } from "@/lib/pdf";
 
 export default function CreatorPage() {
   const router = useRouter();
@@ -71,6 +44,7 @@ export default function CreatorPage() {
     if (!content || sending) return;
     setSending(true);
     setError(null);
+    const previous = state;
     setState((s) =>
       s ? { ...s, messages: [...s.messages, { role: "user", content }] } : s,
     );
@@ -80,7 +54,7 @@ export default function CreatorPage() {
       setState(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
-      setState((s) => (s ? { ...s, messages: s.messages.slice(0, -1) } : s));
+      if (previous) setState(previous);
       setDraft(content);
     } finally {
       setSending(false);
@@ -102,8 +76,8 @@ export default function CreatorPage() {
   };
 
   const download = () => {
-    if (!state) return;
-    downloadMndaPdf(state.sections, downloadFilename(state.input));
+    if (!state?.is_complete) return;
+    downloadDocumentPdf(state.sections, `${state.filename_slug || "document"}.pdf`);
   };
 
   const logout = async () => {
@@ -115,17 +89,20 @@ export default function CreatorPage() {
     return <main className="p-8 text-sm text-slate-600">Loading...</main>;
   }
 
+  const title = state.document_name
+    ? `Prelegal · ${state.document_name}`
+    : "Prelegal · Document Creator";
+  const subtitle = state.document_name
+    ? `Filling in your ${state.document_name} via chat.`
+    : "Tell the assistant which document you need and it will guide you from there.";
+
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">
-              Prelegal · Mutual NDA Creator
-            </h1>
-            <p className="mt-1 text-xs text-slate-600">
-              Chat with the assistant to fill in your Mutual NDA.
-            </p>
+            <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+            <p className="mt-1 text-xs text-slate-600">{subtitle}</p>
           </div>
           <div className="flex items-center gap-3 text-sm text-slate-600">
             <span className="hidden sm:inline">{email}</span>
@@ -200,7 +177,7 @@ export default function CreatorPage() {
         </section>
 
         <section
-          aria-label="MNDA preview"
+          aria-label="Document preview"
           className="relative h-[calc(100vh-10rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
         >
           <button
@@ -208,8 +185,10 @@ export default function CreatorPage() {
             disabled={!state.is_complete}
             title={
               state.is_complete
-                ? "Download your MNDA as PDF"
-                : `${state.total_count - state.filled_count} more field(s) needed`
+                ? "Download your document as PDF"
+                : state.document_type_id
+                  ? `${state.total_count - state.filled_count} more field(s) needed`
+                  : "Choose a document first"
             }
             className={`absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium shadow-md transition focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 ${
               state.is_complete
@@ -229,19 +208,22 @@ export default function CreatorPage() {
             Download PDF
           </button>
           {state.is_complete ? (
-            <MndaDocument sections={state.sections} />
-          ) : (
-            <PreviewEmptyState
+            <DocumentView sections={state.sections} />
+          ) : state.document_type_id ? (
+            <CollectingState
+              docName={state.document_name ?? "your document"}
               filled={state.filled_count}
               total={state.total_count}
-              statuses={fieldStatus(state.input)}
+              fields={state.field_specs}
             />
+          ) : (
+            <SelectionState />
           )}
         </section>
       </div>
 
       <footer className="mx-auto max-w-6xl px-6 pb-6 text-xs text-slate-500">
-        Based on the Common Paper Mutual NDA Version 1.0, licensed under{" "}
+        Templates licensed under{" "}
         <a
           href="https://creativecommons.org/licenses/by/4.0/"
           className="underline hover:text-slate-700"
@@ -271,7 +253,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   );
 }
 
-function MndaDocument({ sections }: { sections: MndaSection[] }) {
+function DocumentView({ sections }: { sections: Section[] }) {
   return (
     <div className="h-full overflow-y-auto px-8 py-8 pr-6 text-sm leading-relaxed">
       {sections.map((section, idx) => (
@@ -296,14 +278,33 @@ function MndaDocument({ sections }: { sections: MndaSection[] }) {
   );
 }
 
-function PreviewEmptyState({
+function SelectionState() {
+  return (
+    <div className="flex h-full items-center justify-center px-8 py-10 text-center">
+      <div className="max-w-sm">
+        <p className="text-sm font-medium text-slate-900">
+          Your document will appear here.
+        </p>
+        <p className="mt-2 text-xs text-slate-500">
+          Tell the assistant which document you need — you can just describe the
+          situation in your own words. Once we&apos;ve picked a template, I&apos;ll
+          walk you through filling it in.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function CollectingState({
+  docName,
   filled,
   total,
-  statuses,
+  fields,
 }: {
+  docName: string;
   filled: number;
   total: number;
-  statuses: FieldStatus[];
+  fields: FieldSpec[];
 }) {
   const pct = total > 0 ? Math.round((filled / total) * 100) : 0;
   const remaining = total - filled;
@@ -311,11 +312,12 @@ function PreviewEmptyState({
     <div className="flex h-full items-center justify-center px-8 py-10">
       <div className="w-full max-w-sm">
         <p className="text-sm font-medium text-slate-900">
-          Your Mutual NDA will appear here.
+          Filling in your {docName}.
         </p>
         <p className="mt-1.5 text-xs text-slate-500">
-          Answer the remaining {remaining === 1 ? "question" : "questions"} in
-          chat to see your document.
+          {remaining === 0
+            ? "All fields collected — generating your document."
+            : `Answer the remaining ${remaining === 1 ? "question" : "questions"} in chat to see your document.`}
         </p>
         <div className="mt-5 flex items-center justify-between text-xs font-medium text-slate-700">
           <span>
@@ -336,8 +338,8 @@ function PreviewEmptyState({
           />
         </div>
         <ul className="mt-6 space-y-1.5 text-left text-xs">
-          {statuses.map((s) => (
-            <li key={s.label} className="flex items-center gap-2.5">
+          {fields.map((s) => (
+            <li key={s.name} className="flex items-center gap-2.5">
               <span
                 aria-hidden
                 className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${

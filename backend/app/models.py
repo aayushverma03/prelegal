@@ -23,10 +23,11 @@ class Session(SQLModel, table=True):
     expires_at: datetime
 
 
-class MndaDraft(SQLModel, table=True):
-    __tablename__ = "mnda_draft"
+class DocumentDraft(SQLModel, table=True):
+    __tablename__ = "document_draft"
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="user.id", index=True, unique=True)
-    input_json: str
-    messages_json: str
+    document_type_id: str | None = None
+    fields_json: str = "{}"
+    messages_json: str = "[]"
     updated_at: datetime = Field(default_factory=utcnow)

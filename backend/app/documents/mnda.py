@@ -1,125 +1,59 @@
-"""MNDA section builder endpoint. Ports buildMndaSections from the frontend."""
-import json
-from datetime import date
-from typing import Any
+"""Mutual Non-Disclosure Agreement (Common Paper MNDA v1.0)."""
+from __future__ import annotations
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from .types import (
+    DocumentType,
+    FieldSpec,
+    Section,
+    coerce_int,
+    field_value,
+    fmt_long_date,
+    unit_word,
+)
 
-from .models import User
-from .sessions import current_user
+FIELDS: tuple[FieldSpec, ...] = (
+    FieldSpec("party1_company", "Party 1 company", "Full legal name of Party 1 (the first entity)"),
+    FieldSpec("party1_signatory_name", "Party 1 signatory", "Name of the person signing for Party 1"),
+    FieldSpec("party1_title", "Party 1 signatory title", "Title of the Party 1 signer"),
+    FieldSpec("party1_address", "Party 1 notice address", "Email or postal address for legal notices to Party 1"),
+    FieldSpec("party2_company", "Party 2 company", "Full legal name of Party 2"),
+    FieldSpec("party2_signatory_name", "Party 2 signatory", "Name of the person signing for Party 2"),
+    FieldSpec("party2_title", "Party 2 signatory title", "Title of the Party 2 signer"),
+    FieldSpec("party2_address", "Party 2 notice address", "Email or postal address for legal notices to Party 2"),
+    FieldSpec("purpose", "Purpose", "Why confidential information is being shared (a short sentence)"),
+    FieldSpec(
+        "effective_date",
+        "Effective date",
+        "ISO date YYYY-MM-DD; defaults to today if not specified",
+        type="date",
+    ),
+    FieldSpec("mnda_term_years", "MNDA term (years)", "How long the MNDA itself lasts. Default 1", type="integer"),
+    FieldSpec(
+        "confidentiality_term_years",
+        "Confidentiality term (years)",
+        "How long information stays confidential. Default 1",
+        type="integer",
+    ),
+    FieldSpec("governing_law_state", "Governing law state", "US state whose law governs. Default Delaware"),
+    FieldSpec(
+        "jurisdiction",
+        "Jurisdiction",
+        'Courts with exclusive jurisdiction. Default "New Castle County, Delaware"',
+    ),
+)
 
-router = APIRouter(prefix="/api/mnda", tags=["mnda"])
-
-
-class Party(BaseModel):
-    company: str = ""
-    signatoryName: str = ""
-    title: str = ""
-    address: str = ""
-
-
-class MndaInput(BaseModel):
-    party1: Party
-    party2: Party
-    purpose: str = ""
-    effectiveDate: str = ""
-    mndaTermYears: int = Field(default=1, ge=1, le=50)
-    confidentialityTermYears: int = Field(default=1, ge=1, le=50)
-    governingLawState: str = ""
-    jurisdiction: str = ""
-
-
-_PARTY_FIELDS = ("company", "signatoryName", "title", "address")
-
-
-def completion_count(inp: MndaInput) -> tuple[int, int]:
-    """Return (filled, total) count of the fields required for a downloadable MNDA."""
-    values: list[str] = []
-    for party in (inp.party1, inp.party2):
-        for field in _PARTY_FIELDS:
-            values.append(getattr(party, field))
-    values.append(inp.purpose)
-    return sum(1 for v in values if v), len(values)
-
-
-def is_complete(inp: MndaInput) -> bool:
-    filled, total = completion_count(inp)
-    return filled == total
-
-
-def pending_fields(inp: MndaInput) -> list[str]:
-    """Human-readable list of the required fields that are still empty."""
-    labels = {
-        "party1.company": "Party 1 company",
-        "party1.signatoryName": "Party 1 signatory name",
-        "party1.title": "Party 1 signatory title",
-        "party1.address": "Party 1 notice address",
-        "party2.company": "Party 2 company",
-        "party2.signatoryName": "Party 2 signatory name",
-        "party2.title": "Party 2 signatory title",
-        "party2.address": "Party 2 notice address",
-        "purpose": "Purpose",
-    }
-    missing: list[str] = []
-    for idx, party in (("party1", inp.party1), ("party2", inp.party2)):
-        for field in _PARTY_FIELDS:
-            if not getattr(party, field):
-                missing.append(labels[f"{idx}.{field}"])
-    if not inp.purpose:
-        missing.append(labels["purpose"])
-    return missing
-
-
-def apply_tool_args(draft: MndaInput, raw_json: str) -> MndaInput:
-    """Merge an `update_mnda_fields` tool-call payload into a draft and return the new input."""
-    args: dict[str, Any] = json.loads(raw_json or "{}")
-    data = draft.model_dump()
-    for key, value in args.items():
-        if value is None:
-            continue
-        if key.startswith(("party1_", "party2_")):
-            which, _, field = key.partition("_")
-            if field in _PARTY_FIELDS:
-                data[which][field] = value
-        else:
-            data[key] = value
-    return MndaInput.model_validate(data)
-
-
-class MndaSection(BaseModel):
-    heading: str
-    body: list[str]
-
-
-class MndaBuildResponse(BaseModel):
-    sections: list[MndaSection]
-
-
-def _format_long_date(iso: str) -> str:
-    if not iso:
-        return "[Effective Date]"
-    try:
-        return date.fromisoformat(iso).strftime("%B %-d, %Y")
-    except ValueError:
-        return iso
-
-
-def _year_word(n: int) -> str:
-    return f"{n} year" if n == 1 else f"{n} years"
-
-
-def build_sections(inp: MndaInput) -> list[MndaSection]:
-    p1 = inp.party1.company or "[Party 1]"
-    p2 = inp.party2.company or "[Party 2]"
-    date_str = _format_long_date(inp.effectiveDate)
-    gov = inp.governingLawState or "[Governing Law]"
-    jur = inp.jurisdiction or "[Jurisdiction]"
-    mnda_term = _year_word(inp.mndaTermYears)
-    conf_term = _year_word(inp.confidentialityTermYears)
+def render(fields: dict[str, str | int]) -> list[Section]:
+    p1 = field_value(fields, "party1_company", "[Party 1]")
+    p2 = field_value(fields, "party2_company", "[Party 2]")
+    purpose = field_value(fields, "purpose", "[Purpose]")
+    date_str = fmt_long_date(field_value(fields, "effective_date"), "[Effective Date]")
+    gov = field_value(fields, "governing_law_state", "[Governing Law]")
+    jur = field_value(fields, "jurisdiction", "[Jurisdiction]")
+    mnda_term = unit_word(coerce_int(fields.get("mnda_term_years"), 1), "year")
+    conf_term = unit_word(coerce_int(fields.get("confidentiality_term_years"), 1), "year")
 
     return [
-        MndaSection(
+        Section(
             heading="Mutual Non-Disclosure Agreement",
             body=[
                 f'This Mutual Non-Disclosure Agreement (the "MNDA") is entered into as of {date_str} '
@@ -128,10 +62,10 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 f'NDA Standard Terms Version 1.0 (the "Standard Terms").'
             ],
         ),
-        MndaSection(
+        Section(
             heading="Cover Page",
             body=[
-                f"Purpose: {inp.purpose or '[Purpose]'}",
+                f"Purpose: {purpose}",
                 f"Effective Date: {date_str}",
                 f"MNDA Term: Expires {mnda_term} from the Effective Date.",
                 f"Term of Confidentiality: {conf_term} from the Effective Date, but in the case of "
@@ -141,7 +75,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 f"Jurisdiction: Courts located in {jur}.",
             ],
         ),
-        MndaSection(
+        Section(
             heading="1. Introduction",
             body=[
                 'This MNDA allows each party ("Disclosing Party") to disclose or make available '
@@ -156,7 +90,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "technology, inventions and know-how."
             ],
         ),
-        MndaSection(
+        Section(
             heading="2. Use and Protection of Confidential Information",
             body=[
                 "The Receiving Party shall: (a) use Confidential Information solely for the Purpose; "
@@ -171,7 +105,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "uses for its own similar information but no less than a reasonable standard of care."
             ],
         ),
-        MndaSection(
+        Section(
             heading="3. Exceptions",
             body=[
                 "The Receiving Party's obligations in this MNDA do not apply to information that it "
@@ -182,7 +116,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "developed without using or referencing the Confidential Information."
             ],
         ),
-        MndaSection(
+        Section(
             heading="4. Disclosures Required by Law",
             body=[
                 "The Receiving Party may disclose Confidential Information to the extent required "
@@ -193,7 +127,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "treatment for the Confidential Information."
             ],
         ),
-        MndaSection(
+        Section(
             heading="5. Term and Termination",
             body=[
                 f"This MNDA commences on the Effective Date and expires {mnda_term} after the "
@@ -203,7 +137,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "despite any expiration or termination of this MNDA."
             ],
         ),
-        MndaSection(
+        Section(
             heading="6. Return or Destruction of Confidential Information",
             body=[
                 "Upon expiration or termination of this MNDA or upon the Disclosing Party's earlier "
@@ -217,7 +151,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "to apply to the retained Confidential Information."
             ],
         ),
-        MndaSection(
+        Section(
             heading="7. Proprietary Rights",
             body=[
                 "The Disclosing Party retains all of its intellectual property and other rights in "
@@ -225,7 +159,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "license under such rights."
             ],
         ),
-        MndaSection(
+        Section(
             heading="8. Disclaimer",
             body=[
                 'ALL CONFIDENTIAL INFORMATION IS PROVIDED "AS IS", WITH ALL FAULTS, AND WITHOUT '
@@ -233,7 +167,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "FOR A PARTICULAR PURPOSE."
             ],
         ),
-        MndaSection(
+        Section(
             heading="9. Governing Law and Jurisdiction",
             body=[
                 "This MNDA and all matters relating hereto are governed by, and construed in "
@@ -244,7 +178,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "action, or proceeding."
             ],
         ),
-        MndaSection(
+        Section(
             heading="10. Equitable Relief",
             body=[
                 "A breach of this MNDA may cause irreparable harm for which monetary damages are "
@@ -253,7 +187,7 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "addition to its other remedies."
             ],
         ),
-        MndaSection(
+        Section(
             heading="11. General",
             body=[
                 "Neither party has an obligation under this MNDA to disclose Confidential "
@@ -271,25 +205,25 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
                 "the same agreement."
             ],
         ),
-        MndaSection(
+        Section(
             heading="Signatures",
             body=[
                 "By signing below, each party agrees to enter into this MNDA as of the Effective Date.",
                 p1,
                 "Signature: ______________________________",
-                f"Name: {inp.party1.signatoryName or '[Name]'}",
-                f"Title: {inp.party1.title or '[Title]'}",
-                f"Notice Address: {inp.party1.address or '[Address]'}",
+                f"Name: {field_value(fields, 'party1_signatory_name', '[Name]')}",
+                f"Title: {field_value(fields, 'party1_title', '[Title]')}",
+                f"Notice Address: {field_value(fields, 'party1_address', '[Address]')}",
                 "Date: ______________________________",
                 p2,
                 "Signature: ______________________________",
-                f"Name: {inp.party2.signatoryName or '[Name]'}",
-                f"Title: {inp.party2.title or '[Title]'}",
-                f"Notice Address: {inp.party2.address or '[Address]'}",
+                f"Name: {field_value(fields, 'party2_signatory_name', '[Name]')}",
+                f"Title: {field_value(fields, 'party2_title', '[Title]')}",
+                f"Notice Address: {field_value(fields, 'party2_address', '[Address]')}",
                 "Date: ______________________________",
             ],
         ),
-        MndaSection(
+        Section(
             heading="Attribution",
             body=[
                 "Based on the Common Paper Mutual NDA Version 1.0 "
@@ -300,6 +234,14 @@ def build_sections(inp: MndaInput) -> list[MndaSection]:
     ]
 
 
-@router.post("/build", response_model=MndaBuildResponse)
-def build(inp: MndaInput, _: User = Depends(current_user)) -> MndaBuildResponse:
-    return MndaBuildResponse(sections=build_sections(inp))
+DOCUMENT = DocumentType(
+    id="mutual-nda",
+    name="Mutual Non-Disclosure Agreement",
+    category="Confidentiality",
+    short_description="Bilateral NDA protecting confidential information exchanged between two parties.",
+    keywords=("nda", "non-disclosure", "confidentiality", "mutual nda", "mnda"),
+    fields=FIELDS,
+    render=render,
+    filename_slug="mnda",
+    source_url="https://commonpaper.com/standards/mutual-nda/1.0",
+)

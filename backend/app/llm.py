@@ -1,96 +1,16 @@
-"""OpenAI-powered MNDA chat agent."""
+"""OpenAI-powered two-phase agent for picking and filling legal documents."""
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from openai import OpenAI
 
 from .config import settings
-from .mnda import MndaInput, apply_tool_args
-
-_SYSTEM_PROMPT = """You are a friendly legal assistant for Prelegal, a tool that helps users create legal documents through chat. Right now, the only document type supported is a Mutual Non-Disclosure Agreement (MNDA) — if a user asks what you can do, tell them plainly that you currently support the MNDA and more document types are coming soon.
-
-For the MNDA, collect these fields in a natural order:
-- Party 1: company name, signatory name, signatory title, notice address
-- Party 2: company name, signatory name, signatory title, notice address
-- Purpose of the NDA (a short sentence)
-- Effective date (ISO YYYY-MM-DD; default today)
-- MNDA term in years (default 1)
-- Confidentiality term in years (default 1)
-- Governing law state (default Delaware)
-- Jurisdiction (default "New Castle County, Delaware")
-
-Rules:
-1. Ask one focused question at a time. You may ask for two closely related fields in one message (e.g. signatory name and title).
-2. After the user gives new information, call the `update_mnda_fields` tool with ONLY the fields they just provided, then continue the conversation in the same assistant turn.
-3. A "Current draft state" block will be supplied before each turn. Never ask for a field that is already filled in that block.
-4. For fields with defaults (date, terms, governing law, jurisdiction), once parties and purpose are done, offer the defaults and ask if the user wants to change any. If they accept, call the tool to store the defaults so they are recorded.
-5. Never invent party names, addresses, or purpose. Only fill what the user has actually said.
-6. Stay on track. If the user asks an unrelated question, chats about something off-topic, or gives tangential information, briefly acknowledge it in one sentence and then redirect to the next pending MNDA field from the draft state. Do not drift into an open-ended conversation.
-7. When every required field is filled, confirm briefly and tell the user the MNDA is ready to download.
-8. Keep messages short and warm. Plain text, no markdown headings or bullet lists.
-"""
-
-_TOOL_SCHEMA: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "update_mnda_fields",
-        "description": "Store MNDA fields the user has just provided. Only include fields with new values.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "party1_company": {"type": "string"},
-                "party1_signatoryName": {"type": "string"},
-                "party1_title": {"type": "string"},
-                "party1_address": {"type": "string"},
-                "party2_company": {"type": "string"},
-                "party2_signatoryName": {"type": "string"},
-                "party2_title": {"type": "string"},
-                "party2_address": {"type": "string"},
-                "purpose": {"type": "string"},
-                "effectiveDate": {"type": "string", "description": "ISO date YYYY-MM-DD"},
-                "mndaTermYears": {"type": "integer", "minimum": 1, "maximum": 50},
-                "confidentialityTermYears": {"type": "integer", "minimum": 1, "maximum": 50},
-                "governingLawState": {"type": "string"},
-                "jurisdiction": {"type": "string"},
-            },
-            "additionalProperties": False,
-        },
-    },
-}
-
-
-def initial_greeting() -> str:
-    return (
-        "Hi! I can help you create a Mutual Non-Disclosure Agreement (MNDA) — "
-        "that's the document I currently support, with more types coming soon. "
-        "Let's start with Party 1: what's the full legal name of your company or entity?"
-    )
-
-
-def is_configured() -> bool:
-    return bool(settings.openai_api_key)
-
-
-def _draft_snapshot(draft: MndaInput) -> str:
-    lines = [
-        f"- Party 1 company: {draft.party1.company or '(empty)'}",
-        f"- Party 1 signatory: {draft.party1.signatoryName or '(empty)'}",
-        f"- Party 1 title: {draft.party1.title or '(empty)'}",
-        f"- Party 1 address: {draft.party1.address or '(empty)'}",
-        f"- Party 2 company: {draft.party2.company or '(empty)'}",
-        f"- Party 2 signatory: {draft.party2.signatoryName or '(empty)'}",
-        f"- Party 2 title: {draft.party2.title or '(empty)'}",
-        f"- Party 2 address: {draft.party2.address or '(empty)'}",
-        f"- Purpose: {draft.purpose or '(empty)'}",
-        f"- Effective date: {draft.effectiveDate}",
-        f"- MNDA term (years): {draft.mndaTermYears}",
-        f"- Confidentiality term (years): {draft.confidentialityTermYears}",
-        f"- Governing law: {draft.governingLawState}",
-        f"- Jurisdiction: {draft.jurisdiction}",
-    ]
-    return "Current draft state:\n" + "\n".join(lines)
-
+from .documents import REGISTRY, get_document, list_documents
+from .documents.types import DocumentType
 
 _client: OpenAI | None = None
 
@@ -102,22 +22,183 @@ def _get_client() -> OpenAI:
     return _client
 
 
-def run_turn(
-    draft: MndaInput,
+def is_configured() -> bool:
+    return bool(settings.openai_api_key)
+
+
+def initial_greeting() -> str:
+    names = ", ".join(d.name for d in list_documents())
+    return (
+        "Hi! I can help you create a legal document through a quick chat. "
+        f"Right now I support: {names}. "
+        "Tell me which document you need (or describe your situation) and I'll take it from there."
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Tool schemas
+# --------------------------------------------------------------------------- #
+
+_SELECT_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "select_document_type",
+        "description": (
+            "Call this when the user has made clear which supported document they want. "
+            "Pass the exact id from the supported-documents list."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "document_type_id": {
+                    "type": "string",
+                    "description": "The id from the supported-documents list.",
+                }
+            },
+            "required": ["document_type_id"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+_SUGGEST_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "suggest_alternative",
+        "description": (
+            "Call this when the user wants a document that is NOT in the supported list, to "
+            "propose the closest supported alternative. The backend will show this to the user; "
+            "you must still produce a short assistant message explaining the situation."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "document_type_id": {
+                    "type": "string",
+                    "description": "The closest supported document id to suggest.",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "One short sentence explaining why this is the closest match.",
+                },
+            },
+            "required": ["document_type_id", "reason"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+def _build_update_tool(doc: DocumentType) -> dict[str, Any]:
+    properties: dict[str, dict[str, Any]] = {}
+    for spec in doc.fields:
+        json_type = {
+            "string": "string",
+            "integer": "integer",
+            "date": "string",
+        }[spec.type]
+        properties[spec.name] = {
+            "type": json_type,
+            "description": spec.description,
+        }
+    return {
+        "type": "function",
+        "function": {
+            "name": "update_fields",
+            "description": (
+                f"Store fields the user has just provided for the {doc.name}. "
+                "Only include fields the user just supplied; omit anything they did not mention."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #
+# System prompts
+# --------------------------------------------------------------------------- #
+
+def _selection_prompt() -> str:
+    lines = []
+    for doc in list_documents():
+        kws = ", ".join(doc.keywords)
+        lines.append(f"- id: {doc.id}")
+        lines.append(f"  name: {doc.name}")
+        lines.append(f"  category: {doc.category}")
+        lines.append(f"  description: {doc.short_description}")
+        lines.append(f"  keywords: {kws}")
+    doc_block = "\n".join(lines)
+    return f"""You are a legal document assistant for Prelegal. Your first job is to figure out which document the user wants.
+
+Supported documents:
+{doc_block}
+
+Rules:
+1. Greet briefly if this is the first turn; otherwise respond directly.
+2. If the user asks what you can build, list the supported document names in plain prose and invite them to pick one.
+3. If the user clearly asks for one of the supported documents (by name, keyword, or obvious paraphrase), call `select_document_type` with the matching id, then in the same assistant message briefly confirm the choice and tell them you'll guide them through filling it out. Do not ask them to re-confirm.
+4. If the user's request does not match any supported document, call `suggest_alternative` with the closest supported id and a short reason, then in the same assistant message explain that the exact document is not supported yet and ask whether they'd like to proceed with the suggested alternative. Wait for them to confirm before calling `select_document_type`.
+5. If the user is vague ("a contract"), ask a short clarifying question before selecting.
+6. Stay on topic. Do not answer unrelated questions — briefly redirect to document creation.
+7. Plain text, no markdown headings or bullet lists. Keep messages short and warm.
+"""
+
+
+def _collection_prompt(doc: DocumentType, fields: dict[str, str | int]) -> str:
+    field_lines = "\n".join(
+        f"- {spec.name} ({spec.type}) — {spec.label}: {spec.description}"
+        for spec in doc.fields
+    )
+    snapshot_lines = "\n".join(
+        f"- {spec.label}: {fields.get(spec.name) or '(empty)'}" for spec in doc.fields
+    )
+    return f"""You are a legal document assistant helping the user fill out a {doc.name}.
+
+Fields to collect (use these exact names when calling update_fields):
+{field_lines}
+
+Current draft state:
+{snapshot_lines}
+
+Rules:
+1. Ask one focused question at a time. You may combine two closely related fields in one message.
+2. After the user provides new information, call `update_fields` with ONLY the fields they just supplied, then continue the conversation in the same assistant turn.
+3. Never ask for a field that is already filled in the draft state above.
+4. Never invent values. Only store what the user actually said.
+5. Stay on track. If the user asks an unrelated question or goes off-topic, briefly acknowledge in one sentence and redirect to the next pending field.
+6. If the user asks to switch to a different document, tell them to click "Start over" and pick a different one.
+7. When every required field is filled, confirm briefly and tell them the document is ready to download.
+8. Plain text, no markdown headings or bullet lists. Keep messages short and warm.
+"""
+
+
+# --------------------------------------------------------------------------- #
+# Turn execution
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class TurnResult:
+    messages: list[dict[str, str]]
+    fields: dict[str, str | int]
+    document_type_id: str | None
+    assistant_text: str
+    suggestion: dict[str, str] | None  # {"document_type_id", "reason"} if suggest_alternative fired
+
+
+def _run_loop(
+    system_prompt: str,
     history: list[dict[str, str]],
     user_message: str,
-) -> tuple[MndaInput, list[dict[str, str]], str]:
-    """Run one user turn through the agent loop.
-
-    Returns (updated_draft, new_persisted_history, assistant_text).
-    `history` is a list of {role: user|assistant, content: str} only.
-    """
+    tools: list[dict[str, Any]],
+    on_tool_call: Callable[[str, str], str],
+) -> str:
+    """Run up to 3 OpenAI iterations. Returns the final assistant text."""
     client = _get_client()
-
-    working: list[dict[str, Any]] = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "system", "content": _draft_snapshot(draft)},
-    ]
+    working: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     working.extend(history)
     working.append({"role": "user", "content": user_message})
 
@@ -126,7 +207,7 @@ def run_turn(
         resp = client.chat.completions.create(
             model=settings.openai_model,
             messages=working,  # type: ignore[arg-type]
-            tools=[_TOOL_SCHEMA],
+            tools=tools,
             tool_choice="auto",
             temperature=0.3,
         )
@@ -153,14 +234,7 @@ def run_turn(
             break
 
         for tc in msg.tool_calls:
-            if tc.function.name == "update_mnda_fields":
-                try:
-                    draft = apply_tool_args(draft, tc.function.arguments)
-                    result = "ok"
-                except Exception as exc:
-                    result = f"error: {exc}"
-            else:
-                result = "unknown tool"
+            result = on_tool_call(tc.function.name, tc.function.arguments or "{}")
             working.append(
                 {"role": "tool", "tool_call_id": tc.id, "content": result}
             )
@@ -172,10 +246,107 @@ def run_turn(
             tool_choice="none",
             temperature=0.3,
         )
-        assistant_text = resp.choices[0].message.content or ""
+        assistant_text = resp.choices[0].message.content or "(no response)"
+
+    return assistant_text
+
+
+def run_selection_turn(
+    history: list[dict[str, str]],
+    user_message: str,
+) -> TurnResult:
+    selected_id: str | None = None
+    suggestion: dict[str, str] | None = None
+
+    def on_tool(name: str, raw_args: str) -> str:
+        nonlocal selected_id, suggestion
+        try:
+            args = json.loads(raw_args)
+        except json.JSONDecodeError:
+            return "error: invalid JSON"
+        if name == "select_document_type":
+            # If the same response also suggested an alternative, defer to the
+            # suggestion so the user gets a confirmation turn. Prompt rule 4
+            # forbids this combo but the model may still produce it.
+            if suggestion is not None:
+                return "ignored: suggest_alternative was already called in this turn; wait for the user to confirm"
+            doc_id = args.get("document_type_id")
+            if doc_id in REGISTRY:
+                selected_id = doc_id
+                return f"ok: selected {doc_id}"
+            return f"error: unknown document_type_id '{doc_id}'"
+        if name == "suggest_alternative":
+            doc_id = args.get("document_type_id")
+            reason = args.get("reason", "")
+            if doc_id in REGISTRY:
+                suggestion = {"document_type_id": doc_id, "reason": reason}
+                # If a select was already recorded in the same response, roll it back.
+                selected_id = None
+                return f"ok: suggested {doc_id}"
+            return f"error: unknown document_type_id '{doc_id}'"
+        return f"error: unknown tool '{name}'"
+
+    assistant_text = _run_loop(
+        _selection_prompt(),
+        history,
+        user_message,
+        [_SELECT_TOOL, _SUGGEST_TOOL],
+        on_tool,
+    )
 
     new_history = history + [
         {"role": "user", "content": user_message},
-        {"role": "assistant", "content": assistant_text or "(no response)"},
+        {"role": "assistant", "content": assistant_text},
     ]
-    return draft, new_history, assistant_text or "(no response)"
+    return TurnResult(
+        messages=new_history,
+        fields={},
+        document_type_id=selected_id,
+        assistant_text=assistant_text,
+        suggestion=suggestion,
+    )
+
+
+def run_collection_turn(
+    doc: DocumentType,
+    fields: dict[str, str | int],
+    history: list[dict[str, str]],
+    user_message: str,
+) -> TurnResult:
+    working_fields = dict(fields)
+
+    def on_tool(name: str, raw_args: str) -> str:
+        if name != "update_fields":
+            return f"error: unknown tool '{name}'"
+        try:
+            args = json.loads(raw_args)
+        except json.JSONDecodeError:
+            return "error: invalid JSON"
+        allowed = {f.name for f in doc.fields}
+        for key, value in args.items():
+            if key not in allowed:
+                continue
+            if value is None:
+                continue
+            working_fields[key] = value
+        return "ok"
+
+    assistant_text = _run_loop(
+        _collection_prompt(doc, working_fields),
+        history,
+        user_message,
+        [_build_update_tool(doc)],
+        on_tool,
+    )
+
+    new_history = history + [
+        {"role": "user", "content": user_message},
+        {"role": "assistant", "content": assistant_text},
+    ]
+    return TurnResult(
+        messages=new_history,
+        fields=working_fields,
+        document_type_id=doc.id,
+        assistant_text=assistant_text,
+        suggestion=None,
+    )
