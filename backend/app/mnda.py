@@ -30,15 +30,45 @@ class MndaInput(BaseModel):
     jurisdiction: str = ""
 
 
-_PARTY_FIELDS = {"company", "signatoryName", "title", "address"}
+_PARTY_FIELDS = ("company", "signatoryName", "title", "address")
+
+
+def completion_count(inp: MndaInput) -> tuple[int, int]:
+    """Return (filled, total) count of the fields required for a downloadable MNDA."""
+    values: list[str] = []
+    for party in (inp.party1, inp.party2):
+        for field in _PARTY_FIELDS:
+            values.append(getattr(party, field))
+    values.append(inp.purpose)
+    return sum(1 for v in values if v), len(values)
 
 
 def is_complete(inp: MndaInput) -> bool:
-    """True when all fields required for a downloadable MNDA are filled."""
-    for party in (inp.party1, inp.party2):
-        if not (party.company and party.signatoryName and party.title and party.address):
-            return False
-    return bool(inp.purpose)
+    filled, total = completion_count(inp)
+    return filled == total
+
+
+def pending_fields(inp: MndaInput) -> list[str]:
+    """Human-readable list of the required fields that are still empty."""
+    labels = {
+        "party1.company": "Party 1 company",
+        "party1.signatoryName": "Party 1 signatory name",
+        "party1.title": "Party 1 signatory title",
+        "party1.address": "Party 1 notice address",
+        "party2.company": "Party 2 company",
+        "party2.signatoryName": "Party 2 signatory name",
+        "party2.title": "Party 2 signatory title",
+        "party2.address": "Party 2 notice address",
+        "purpose": "Purpose",
+    }
+    missing: list[str] = []
+    for idx, party in (("party1", inp.party1), ("party2", inp.party2)):
+        for field in _PARTY_FIELDS:
+            if not getattr(party, field):
+                missing.append(labels[f"{idx}.{field}"])
+    if not inp.purpose:
+        missing.append(labels["purpose"])
+    return missing
 
 
 def apply_tool_args(draft: MndaInput, raw_json: str) -> MndaInput:

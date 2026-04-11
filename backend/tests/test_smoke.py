@@ -111,17 +111,30 @@ def test_chat_state_creates_draft_and_reset_rotates_it():
 
 
 def test_is_complete_logic():
-    from app.mnda import MndaInput, Party, apply_tool_args, is_complete
+    from app.mnda import (
+        MndaInput,
+        Party,
+        apply_tool_args,
+        completion_count,
+        is_complete,
+        pending_fields,
+    )
 
     empty = MndaInput(party1=Party(), party2=Party())
     assert is_complete(empty) is False
+    assert completion_count(empty) == (0, 9)
+    assert len(pending_fields(empty)) == 9
 
     filled_party = Party(company="A", signatoryName="B", title="C", address="D")
     almost = MndaInput(party1=filled_party, party2=filled_party, purpose="")
     assert is_complete(almost) is False
+    assert completion_count(almost) == (8, 9)
+    assert pending_fields(almost) == ["Purpose"]
 
     full = MndaInput(party1=filled_party, party2=filled_party, purpose="Eval")
     assert is_complete(full) is True
+    assert completion_count(full) == (9, 9)
+    assert pending_fields(full) == []
 
     patched = apply_tool_args(
         empty,
@@ -134,3 +147,17 @@ def test_is_complete_logic():
     assert is_complete(patched) is True
     assert patched.party1.company == "Acme"
     assert patched.party2.address == "2 B Rd"
+
+
+def test_chat_state_exposes_progress():
+    client.cookies.clear()
+    creds = {"email": "progress@example.com", "password": "secret12345"}
+    assert client.post("/api/auth/signup", json=creds).status_code == 201
+
+    r = client.get("/api/chat/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["filled_count"] == 0
+    assert body["total_count"] == 9
+    assert body["is_complete"] is False
+    client.post("/api/auth/logout")
