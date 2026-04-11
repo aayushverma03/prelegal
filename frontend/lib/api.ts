@@ -1,4 +1,30 @@
-import type { MndaInput, MndaSection } from "./mnda-template";
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export type FieldSpec = { name: string; label: string; filled: boolean };
+
+export type Section = { heading: string; body: string[] };
+
+export type ChatState = {
+  messages: ChatMessage[];
+  document_type_id: string | null;
+  document_name: string | null;
+  fields: Record<string, string | number>;
+  field_specs: FieldSpec[];
+  sections: Section[];
+  filename_slug: string;
+  is_complete: boolean;
+  filled_count: number;
+  total_count: number;
+};
+
+export type DocumentSummary = {
+  id: string;
+  name: string;
+  category: string;
+  short_description: string;
+};
+
+export type MeResponse = { id: number; email: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -17,17 +43,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
-
-export type MeResponse = { id: number; email: string };
-export type ChatMessage = { role: "user" | "assistant"; content: string };
-export type ChatState = {
-  messages: ChatMessage[];
-  input: MndaInput;
-  sections: MndaSection[];
-  is_complete: boolean;
-  filled_count: number;
-  total_count: number;
-};
 
 export const api = {
   me: () => request<MeResponse>("/api/auth/me"),
@@ -49,4 +64,5 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
   chatReset: () => request<ChatState>("/api/chat/reset", { method: "POST" }),
+  listDocuments: () => request<DocumentSummary[]>("/api/documents"),
 };

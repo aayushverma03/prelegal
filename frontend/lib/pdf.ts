@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import type { MndaSection } from "./mnda-template";
+import type { Section } from "./api";
 
 const PAGE_MARGIN = 56;
 const BODY_FONT_SIZE = 11;
@@ -9,7 +9,7 @@ const LINE_HEIGHT = 15;
 const PARA_SPACING = 8;
 const SECTION_SPACING = 14;
 
-export function generateMndaPdf(sections: MndaSection[]): jsPDF {
+export function generateDocumentPdf(sections: Section[]): jsPDF {
   const doc = new jsPDF({ unit: "pt", format: "letter" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -40,8 +40,6 @@ export function generateMndaPdf(sections: MndaSection[]): jsPDF {
 
   sections.forEach((section, index) => {
     const isTitle = index === 0;
-    // Orphan control: if fewer than ~3 lines remain, push the heading to
-    // the next page so it doesn't get stranded above a page break.
     if (cursorY + LINE_HEIGHT * 3 > bottomLimit) {
       doc.addPage();
       cursorY = PAGE_MARGIN;
@@ -65,7 +63,7 @@ export function generateMndaPdf(sections: MndaSection[]): jsPDF {
   return doc;
 }
 
-export function downloadMndaPdf(sections: MndaSection[], filename: string) {
-  const doc = generateMndaPdf(sections);
+export function downloadDocumentPdf(sections: Section[], filename: string) {
+  const doc = generateDocumentPdf(sections);
   doc.save(filename);
 }

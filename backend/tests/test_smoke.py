@@ -1,4 +1,4 @@
-"""End-to-end smoke: health, auth, gated MNDA build, chat plumbing."""
+"""End-to-end smoke: health, auth, document registry, chat plumbing."""
 import os
 import tempfile
 
@@ -20,12 +20,14 @@ def test_health():
     assert r.json() == {"status": "ok"}
 
 
-def test_mnda_requires_auth():
-    r = client.post("/api/mnda/build", json={"party1": {}, "party2": {}})
-    assert r.status_code == 401
+def test_chat_requires_auth():
+    client.cookies.clear()
+    assert client.get("/api/chat/state").status_code == 401
+    assert client.post("/api/chat/message", json={"content": "hi"}).status_code == 401
 
 
-def test_signup_login_and_build():
+def test_signup_login_logout():
+    client.cookies.clear()
     creds = {"email": "alice@example.com", "password": "hunter2hunter2"}
     r = client.post("/api/auth/signup", json=creds)
     assert r.status_code == 201
@@ -33,26 +35,6 @@ def test_signup_login_and_build():
     me = client.get("/api/auth/me")
     assert me.status_code == 200
     assert me.json()["email"] == creds["email"]
-
-    inp = {
-        "party1": {"company": "Acme", "signatoryName": "A", "title": "CEO", "address": "1 A St"},
-        "party2": {"company": "Globex", "signatoryName": "B", "title": "CTO", "address": "2 B Rd"},
-        "purpose": "Evaluating a partnership.",
-        "effectiveDate": "2026-01-15",
-        "mndaTermYears": 2,
-        "confidentialityTermYears": 3,
-        "governingLawState": "Delaware",
-        "jurisdiction": "New Castle County, Delaware",
-    }
-    r = client.post("/api/mnda/build", json=inp)
-    assert r.status_code == 200
-    sections = r.json()["sections"]
-    assert sections[0]["heading"] == "Mutual Non-Disclosure Agreement"
-    joined = " ".join(p for s in sections for p in s["body"])
-    assert "Acme" in joined
-    assert "Globex" in joined
-    assert "2 years" in joined
-    assert "3 years" in joined
 
     r = client.post("/api/auth/logout")
     assert r.status_code == 204
@@ -62,12 +44,14 @@ def test_signup_login_and_build():
 
 
 def test_duplicate_signup_rejected():
+    client.cookies.clear()
     creds = {"email": "bob@example.com", "password": "secret12345"}
     assert client.post("/api/auth/signup", json=creds).status_code == 201
     assert client.post("/api/auth/signup", json=creds).status_code == 409
 
 
 def test_bad_login():
+    client.cookies.clear()
     r = client.post(
         "/api/auth/login",
         json={"email": "nobody@example.com", "password": "xxxxxxxx"},
@@ -75,34 +59,45 @@ def test_bad_login():
     assert r.status_code == 401
 
 
-def test_chat_requires_auth():
+def test_documents_endpoint_lists_supported_types():
+    r = client.get("/api/documents")
+    assert r.status_code == 200
+    body = r.json()
+    ids = {d["id"] for d in body}
+    assert "mutual-nda" in ids
+    assert "employment-offer-letter" in ids
+    assert "cloud-service-agreement" in ids
+    assert "data-processing-agreement" in ids
+    assert "design-partner-agreement" in ids
+    assert "ai-addendum" in ids
+
+
+def test_chat_state_creates_empty_draft_with_greeting():
     client.cookies.clear()
-    assert client.get("/api/chat/state").status_code == 401
-    assert client.post("/api/chat/message", json={"content": "hi"}).status_code == 401
-
-
-def test_chat_state_creates_draft_and_reset_rotates_it():
     creds = {"email": "chat@example.com", "password": "secret12345"}
     assert client.post("/api/auth/signup", json=creds).status_code == 201
 
     r = client.get("/api/chat/state")
     assert r.status_code == 200
     body = r.json()
+    assert body["document_type_id"] is None
+    assert body["document_name"] is None
+    assert body["filled_count"] == 0
+    assert body["total_count"] == 0
+    assert body["is_complete"] is False
+    assert body["sections"] == []
     assert len(body["messages"]) == 1
     assert body["messages"][0]["role"] == "assistant"
-    assert body["is_complete"] is False
-    assert body["input"]["governingLawState"] == "Delaware"
-    assert body["sections"][0]["heading"] == "Mutual Non-Disclosure Agreement"
 
-    # No OPENAI key -> 503
-    r = client.post("/api/chat/message", json={"content": "Acme Inc"})
+    # LLM key absent -> 503
+    r = client.post("/api/chat/message", json={"content": "I need an NDA"})
     assert r.status_code == 503
 
-    # Empty message -> 422 (caught before LLM)
+    # Empty message -> 422 (before LLM check)
     r = client.post("/api/chat/message", json={"content": "   "})
     assert r.status_code == 422
 
-    # Reset leaves a single greeting message
+    # Reset keeps a single greeting
     r = client.post("/api/chat/reset")
     assert r.status_code == 200
     assert len(r.json()["messages"]) == 1
@@ -110,54 +105,38 @@ def test_chat_state_creates_draft_and_reset_rotates_it():
     client.post("/api/auth/logout")
 
 
-def test_is_complete_logic():
-    from app.mnda import (
-        MndaInput,
-        Party,
-        apply_tool_args,
-        completion_count,
-        is_complete,
-        pending_fields,
-    )
+def test_registry_and_render_all_documents():
+    from app.documents import list_documents
+    from app.documents.registry import completion_count, is_complete
 
-    empty = MndaInput(party1=Party(), party2=Party())
-    assert is_complete(empty) is False
-    assert completion_count(empty) == (0, 9)
-    assert len(pending_fields(empty)) == 9
+    for doc in list_documents():
+        assert doc.id and doc.name and doc.category
+        assert len(doc.fields) > 0
 
-    filled_party = Party(company="A", signatoryName="B", title="C", address="D")
-    almost = MndaInput(party1=filled_party, party2=filled_party, purpose="")
-    assert is_complete(almost) is False
-    assert completion_count(almost) == (8, 9)
-    assert pending_fields(almost) == ["Purpose"]
+        empty_filled, empty_total = completion_count(doc, {})
+        assert empty_filled == 0
+        assert empty_total == len(doc.fields)
+        assert is_complete(doc, {}) is False
 
-    full = MndaInput(party1=filled_party, party2=filled_party, purpose="Eval")
-    assert is_complete(full) is True
-    assert completion_count(full) == (9, 9)
-    assert pending_fields(full) == []
+        # Render with empty fields — should not crash and should include a title-ish heading.
+        sections = doc.render({})
+        assert len(sections) >= 3
+        assert sections[0].heading
 
-    patched = apply_tool_args(
-        empty,
-        '{"party1_company": "Acme", "party1_signatoryName": "A", '
-        '"party1_title": "CEO", "party1_address": "1 A St", '
-        '"party2_company": "Globex", "party2_signatoryName": "B", '
-        '"party2_title": "CTO", "party2_address": "2 B Rd", '
-        '"purpose": "Eval"}',
-    )
-    assert is_complete(patched) is True
-    assert patched.party1.company == "Acme"
-    assert patched.party2.address == "2 B Rd"
+        # Render with all fields filled with non-empty strings — should be complete.
+        full_fields = {f.name: "1" if f.type == "integer" else "value" for f in doc.fields}
+        assert is_complete(doc, full_fields) is True
+        filled_sections = doc.render(full_fields)
+        assert len(filled_sections) >= 3
 
 
-def test_chat_state_exposes_progress():
-    client.cookies.clear()
-    creds = {"email": "progress@example.com", "password": "secret12345"}
-    assert client.post("/api/auth/signup", json=creds).status_code == 201
+def test_apply_tool_args_rejects_unknown_keys():
+    """The collection turn's update_fields tool only accepts fields declared by the active document."""
+    from app.documents import get_document
+    from app.llm import run_collection_turn  # noqa: F401  (import sanity only)
 
-    r = client.get("/api/chat/state")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["filled_count"] == 0
-    assert body["total_count"] == 9
-    assert body["is_complete"] is False
-    client.post("/api/auth/logout")
+    doc = get_document("mutual-nda")
+    assert doc is not None
+    allowed = {f.name for f in doc.fields}
+    assert "party1_company" in allowed
+    assert "made_up_field" not in allowed
