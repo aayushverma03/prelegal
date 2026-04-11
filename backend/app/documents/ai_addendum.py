@@ -134,7 +134,7 @@ def render(fields: dict[str, str | int]) -> list[Section]:
             body=[
                 "Based on the Common Paper AI Addendum Standard Terms Version 1.0 "
                 "(https://commonpaper.com/standards/ai-addendum/1.0/), licensed under CC BY 4.0. "
-                "Modified by Prelegal. Not legal advice."
+                "Modified by LexDraft. Not legal advice."
             ],
         ),
     ]

@@ -1,7 +1,7 @@
 [project]
 name = "prelegal-backend"
 version = "0.1.0"
-description = "Prelegal V1 backend"
+description = "LexDraft V1 backend"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
