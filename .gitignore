@@ -1,3 +1,16 @@
 .DS_Store
 .vscode/
 .claude/
+.env
+
+# Python
+**/.venv/
+**/__pycache__/
+**/*.pyc
+
+# SQLite
+backend/data/*.db
+
+# Node
+frontend/node_modules/
+frontend/.next/

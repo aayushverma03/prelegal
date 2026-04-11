@@ -18,30 +18,71 @@ Always use the sportsiqtech workspace and project key `PL` when interacting with
 
 ## Repository Layout
 
-- `templates/` — open-license legal document templates in markdown (see `templates/LICENSES.md` for attribution terms). Added in PL-1.
+- `templates/` — open-license legal document templates in markdown. Added in PL-1.
 - `catalog.json` — index of every template with category, source, filename, and license.
-- `frontend/` — Next.js 15 application implementing the Mutual NDA creator (PL-2). App Router + TypeScript + Tailwind v4 + jspdf. Client-side only, no backend.
+- `frontend/` — Next.js 15 app (PL-2, refactored in PL-3).
+- `backend/` — FastAPI + SQLModel + SQLite (PL-3).
+- `Dockerfile` — multi-stage single-image build running Next.js + FastAPI (PL-3).
+- `scripts/` — `start.sh`, `stop.sh`, `entrypoint.sh`.
 
 ## Frontend (`frontend/`)
 
-**Stack:** Next.js 15 (App Router), React 19, TypeScript, Tailwind v4, jspdf 4.
+**Stack:** Next.js 15 (App Router, `output: "standalone"`), React 19, TypeScript, Tailwind v4, jspdf 4.
 
 **Structure:**
-- `app/page.tsx` — single-page MNDA creator (form + live preview + Download PDF).
-- `app/layout.tsx` — root layout and metadata.
-- `lib/mnda-template.ts` — typed MNDA input and `buildMndaSections(input)` that merges user data into the Common Paper Mutual NDA v1.0 text.
-- `lib/pdf.ts` — `generateMndaPdf` / `downloadMndaPdf` using jspdf, with orphan control for headings.
-- `scripts/smoke-test.mjs` — Node-level smoke test that runs jspdf against a sample input and asserts the generated PDF contains the merged values.
+- `app/page.tsx` — landing page.
+- `app/login/page.tsx`, `app/signup/page.tsx` — auth pages (Suspense-wrapped).
+- `app/_components/auth-form.tsx` — shared signup/login form.
+- `app/creator/page.tsx` — MNDA creator (gated by `pl_session` cookie).
+- `lib/mnda-template.ts` — `MndaInput`/`MndaSection` types and `defaultMndaInput`. Section building is server-side.
+- `lib/api.ts` — fetch wrapper calling `/api/*` with `credentials: "include"`.
+- `lib/pdf.ts` — `downloadMndaPdf` using jspdf (PDF generation stays client-side).
+- `middleware.ts` — redirects unauthenticated `/creator` → `/login?next=...`.
+- `next.config.ts` — rewrites `/api/:path*` → `${BACKEND_URL}/api/:path*` (default `http://127.0.0.1:8000`).
 
-**Common commands (run from `frontend/`):**
+**Commands (run from `frontend/`):**
 ```
-npm run dev     # start dev server on http://localhost:3000
+npm run dev     # dev server on http://localhost:3000 (needs backend running too)
 npm run build   # production build + type check
 npm run lint    # eslint
-node scripts/smoke-test.mjs  # PDF smoke test (writes /tmp/mnda-smoke.pdf)
 ```
 
-Node is provided locally via nvm at `~/.nvm/versions/node/v24.14.1/`. If `node` is not on `PATH`, run `export PATH="$HOME/.nvm/versions/node/v24.14.1/bin:$PATH"` first.
+Node is provided via nvm at `~/.nvm/versions/node/v24.14.1/`. Prepend it to `PATH` if `node` is missing.
+
+## Backend (`backend/`)
+
+**Stack:** Python 3.12, FastAPI, SQLModel, SQLite, bcrypt. Managed with `uv`.
+
+**Structure:**
+- `app/main.py` — FastAPI app, lifespan `init_db()`, router mounts.
+- `app/config.py` — env-based settings (`DATABASE_URL`, `SESSION_SECRET`, Google client id/secret).
+- `app/db.py` — SQLModel engine + `init_db` + `get_db` dep.
+- `app/models.py` — `User`, `Session` tables.
+- `app/sessions.py` — server-side session table + `pl_session` httpOnly cookie + `current_user` dep.
+- `app/auth.py` — `/api/auth/{signup,login,logout,me}`. `/api/auth/google/{start,callback}` return 501 (placeholder).
+- `app/mnda.py` — `POST /api/mnda/build` (auth-gated) ports `buildMndaSections` to Python.
+- `tests/test_smoke.py` — pytest end-to-end smoke (health, auth, gated build).
+
+**Commands (run from `backend/`):**
+```
+uv sync                  # install deps
+uv run pytest -q         # tests
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+SQLite lives at `backend/data/dev.db` (gitignored).
+
+## Docker (root)
+
+Multi-stage `Dockerfile` builds the Next.js standalone bundle, `uv sync`s the backend, and in the runtime stage installs Node on `python:3.12-slim` to run both processes. `scripts/entrypoint.sh` launches uvicorn on 127.0.0.1:8000 and `node server.js` on 0.0.0.0:3000, and `wait -n` exits on either process termination.
+
+**Run:**
+```
+./scripts/start.sh   # docker build + docker run -d -p 3000:3000 --name prelegal
+./scripts/stop.sh    # docker rm -f prelegal
+```
+
+On macOS the Docker CLI is at `/Applications/Docker.app/Contents/Resources/bin/docker`; prepend it to `PATH` if needed.
 
 ## Licensing
 
