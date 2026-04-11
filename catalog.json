@@ -1,0 +1,134 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-04-11",
+  "templates": [
+    {
+      "name": "Mutual Non-Disclosure Agreement",
+      "description": "Standard bilateral NDA for protecting confidential information exchanged between two parties during business discussions.",
+      "category": "Confidentiality",
+      "source": "https://github.com/CommonPaper/Mutual-NDA",
+      "filename": "mutual-nda.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Mutual NDA Cover Page",
+      "description": "Fillable cover page that pairs with the Common Paper Mutual NDA standard terms to capture party, effective date, and term details.",
+      "category": "Confidentiality",
+      "source": "https://github.com/CommonPaper/Mutual-NDA",
+      "filename": "mutual-nda-coverpage.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Cloud Service Agreement",
+      "description": "Standard SaaS/cloud services master agreement covering access, fees, data rights, warranties, and liability.",
+      "category": "SaaS / Cloud Services",
+      "source": "https://github.com/CommonPaper/CSA",
+      "filename": "cloud-service-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Data Processing Agreement",
+      "description": "GDPR-compatible DPA addendum governing processor obligations when personal data is handled on behalf of a controller.",
+      "category": "Data Privacy",
+      "source": "https://github.com/CommonPaper/DPA",
+      "filename": "data-processing-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Service Level Agreement",
+      "description": "SLA addendum defining uptime commitments, service credits, exclusions, and measurement methodology for a cloud service.",
+      "category": "SaaS / Cloud Services",
+      "source": "https://github.com/CommonPaper/SLA",
+      "filename": "service-level-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Professional Services Agreement",
+      "description": "Master services agreement for consulting and professional services engagements delivered under statements of work.",
+      "category": "Services",
+      "source": "https://github.com/CommonPaper/PSA",
+      "filename": "professional-services-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Design Partner Agreement",
+      "description": "Early-customer design partnership agreement for co-developing a product, covering feedback rights and IP ownership.",
+      "category": "Partnership",
+      "source": "https://github.com/CommonPaper/Design-Partner-Agreement",
+      "filename": "design-partner-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Partnership Agreement",
+      "description": "Commercial partnership agreement framework for joint go-to-market, referral, or reseller relationships.",
+      "category": "Partnership",
+      "source": "https://github.com/CommonPaper/Partnership-Agreement",
+      "filename": "partnership-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Software License Agreement",
+      "description": "On-premise software license agreement covering grant scope, restrictions, maintenance, and IP indemnity.",
+      "category": "Licensing",
+      "source": "https://github.com/CommonPaper/Software-License-Agreement",
+      "filename": "software-license-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Business Associate Agreement",
+      "description": "HIPAA-compliant BAA between a covered entity and a business associate handling protected health information.",
+      "category": "Healthcare / Compliance",
+      "source": "https://github.com/CommonPaper/BAA",
+      "filename": "business-associate-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Pilot Agreement",
+      "description": "Short-form agreement for time-limited product pilots, including success criteria and conversion terms.",
+      "category": "Commercial / Pilot",
+      "source": "https://github.com/CommonPaper/Pilot-Agreement",
+      "filename": "pilot-agreement.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "AI Addendum",
+      "description": "Addendum covering AI-specific terms such as training data use, model outputs, and generative AI disclosures.",
+      "category": "AI / Technology",
+      "source": "https://github.com/CommonPaper/AI-Addendum",
+      "filename": "ai-addendum.md",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "Employee IP and Inventions Assignment",
+      "description": "Employee agreement assigning inventions, works, and intellectual property created during employment to the employer.",
+      "category": "Employment / HR",
+      "source": "https://github.com/open-agreements/open-agreements",
+      "filename": "employee-ip-inventions-assignment.md",
+      "license": "MIT"
+    },
+    {
+      "name": "Employment Confidentiality Acknowledgement",
+      "description": "Short acknowledgement used at onboarding confirming an employee's confidentiality and non-disclosure obligations.",
+      "category": "Employment / HR",
+      "source": "https://github.com/open-agreements/open-agreements",
+      "filename": "employment-confidentiality-acknowledgement.md",
+      "license": "MIT"
+    },
+    {
+      "name": "Employment Offer Letter",
+      "description": "Standard US employment offer letter covering title, compensation, benefits, start date, and at-will terms.",
+      "category": "Employment / HR",
+      "source": "https://github.com/open-agreements/open-agreements",
+      "filename": "employment-offer-letter.md",
+      "license": "MIT"
+    },
+    {
+      "name": "Restrictive Covenant Agreement (Wyoming)",
+      "description": "Wyoming-law restrictive covenant template covering non-solicitation and confidentiality for employees.",
+      "category": "Employment / HR",
+      "source": "https://github.com/open-agreements/open-agreements",
+      "filename": "restrictive-covenant-wyoming.md",
+      "license": "MIT"
+    }
+  ]
+}
