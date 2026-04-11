@@ -36,7 +36,7 @@ Always use the sportsiqtech workspace and project key `PL` when interacting with
 - `app/_components/auth-form.tsx` — shared signup/login form.
 - `app/creator/page.tsx` — chat-driven document creator (PL-5). Chat pane on the left, document preview on the right. Empty states for "no document selected" and "filling in fields" (with progress bar + checklist). Download button overlaid top-right of the preview, disabled until `is_complete`.
 - `lib/api.ts` — fetch wrapper calling `/api/*` with `credentials: "include"`. Exports `ChatState`, `FieldSpec`, `Section`, `DocumentSummary` types and `api.chatState`/`chatSend`/`chatReset`/`listDocuments`.
-- `lib/pdf.ts` — `downloadMndaPdf` using jspdf (PDF generation stays client-side).
+- `lib/pdf.ts` — `generateDocumentPdf` / `downloadDocumentPdf` using jspdf (PDF generation stays client-side, generic over any document type).
 - `middleware.ts` — redirects unauthenticated `/creator` → `/login?next=...`.
 - `next.config.ts` — rewrites `/api/:path*` → `${BACKEND_URL}/api/:path*` (default `http://127.0.0.1:8000`).
 
@@ -90,4 +90,4 @@ On macOS the Docker CLI is at `/Applications/Docker.app/Contents/Resources/bin/d
 
 - Common Paper templates under `templates/` are CC BY 4.0 — attribution required.
 - Open Agreements templates are MIT — retain copyright and permission notice.
-- The MNDA creator generates documents derived from the Common Paper Mutual NDA v1.0 and includes an attribution footer.
+- The document creator generates documents derived from their respective CC BY 4.0 / MIT sources. Each document's `render()` function in `backend/app/documents/` includes an Attribution section in the output pointing back to the original template.
