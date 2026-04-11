@@ -2,101 +2,120 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  defaultMndaInput,
-  type MndaInput,
-  type MndaParty,
-  type MndaSection,
-} from "@/lib/mnda-template";
+import { api, type ChatMessage, type ChatState } from "@/lib/api";
+import type { MndaInput } from "@/lib/mnda-template";
 import { downloadMndaPdf } from "@/lib/pdf";
-import { api } from "@/lib/api";
-
-type PartyKey = "party1" | "party2";
-
-const INPUT_CLASS =
-  "mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500";
 
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
-function parsePositiveInt(value: string, fallback: number): number {
-  const n = parseInt(value, 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+function downloadFilename(input: MndaInput): string {
+  const slug =
+    slugify([input.party1.company, input.party2.company].filter(Boolean).join("-")) ||
+    "mutual-nda";
+  return `${slug}-mnda.pdf`;
 }
 
 export default function CreatorPage() {
   const router = useRouter();
-  const [input, setInput] = useState<MndaInput>(defaultMndaInput);
-  const [sections, setSections] = useState<MndaSection[]>([]);
   const [email, setEmail] = useState<string | null>(null);
+  const [state, setState] = useState<ChatState | null>(null);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api
-      .me()
-      .then((u) => setEmail(u.email))
-      .catch(() => router.replace("/login"));
+    (async () => {
+      try {
+        const me = await api.me();
+        setEmail(me.email);
+        const initial = await api.chatState();
+        setState(initial);
+      } catch {
+        router.replace("/login");
+      }
+    })();
   }, [router]);
 
   useEffect(() => {
-    if (!email) return;
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      api
-        .buildMnda(input)
-        .then((r) => {
-          setSections(r.sections);
-          setError(null);
-        })
-        .catch((err) => setError(err instanceof Error ? err.message : "Build failed"));
-    }, 250);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [input, email]);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [state?.messages.length]);
 
-  const updateField = <K extends keyof MndaInput>(key: K, value: MndaInput[K]) =>
-    setInput((prev) => ({ ...prev, [key]: value }));
-
-  const updateParty = (party: PartyKey, field: keyof MndaParty, value: string) =>
-    setInput((prev) => ({ ...prev, [party]: { ...prev[party], [field]: value } }));
-
-  const handleDownload = () => {
-    if (sections.length === 0) return;
-    const slug =
-      slugify([input.party1.company, input.party2.company].filter(Boolean).join("-")) ||
-      "mutual-nda";
-    downloadMndaPdf(sections, `${slug}-mnda.pdf`);
+  const send = async () => {
+    const content = draft.trim();
+    if (!content || sending) return;
+    setSending(true);
+    setError(null);
+    setState((s) =>
+      s ? { ...s, messages: [...s.messages, { role: "user", content }] } : s,
+    );
+    setDraft("");
+    try {
+      const next = await api.chatSend(content);
+      setState(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed");
+      setState((s) => (s ? { ...s, messages: s.messages.slice(0, -1) } : s));
+      setDraft(content);
+    } finally {
+      setSending(false);
+    }
   };
 
-  const handleLogout = async () => {
+  const reset = async () => {
+    if (!confirm("Start a new conversation? This clears the current draft.")) return;
+    setSending(true);
+    setError(null);
+    try {
+      const next = await api.chatReset();
+      setState(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reset failed");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const download = () => {
+    if (!state) return;
+    downloadMndaPdf(state.sections, downloadFilename(state.input));
+  };
+
+  const logout = async () => {
     await api.logout();
     router.replace("/login");
   };
 
-  if (!email) {
+  if (!email || !state) {
     return <main className="p-8 text-sm text-slate-600">Loading...</main>;
   }
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">
+            <h1 className="text-xl font-semibold tracking-tight">
               Prelegal · Mutual NDA Creator
             </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Fill in the details below to generate a Mutual Non-Disclosure Agreement
-              based on the Common Paper MNDA (CC BY 4.0).
+            <p className="mt-1 text-xs text-slate-600">
+              Chat with the assistant to fill in your Mutual NDA.
             </p>
           </div>
           <div className="flex items-center gap-3 text-sm text-slate-600">
-            <span>{email}</span>
+            <span className="hidden sm:inline">{email}</span>
             <button
-              onClick={handleLogout}
+              onClick={reset}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-800 hover:bg-slate-100"
+            >
+              Start over
+            </button>
+            <button
+              onClick={logout}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-800 hover:bg-slate-100"
             >
               Sign out
@@ -105,145 +124,105 @@ export default function CreatorPage() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleDownload();
-          }}
-          className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      <div className="mx-auto grid max-w-6xl gap-6 px-6 py-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <section
+          aria-label="Chat"
+          className="flex h-[calc(100vh-10rem)] flex-col rounded-xl border border-slate-200 bg-white shadow-sm"
         >
-          <PartyFieldset
-            legend="Party 1"
-            party={input.party1}
-            onChange={(field, value) => updateParty("party1", field, value)}
-          />
-          <PartyFieldset
-            legend="Party 2"
-            party={input.party2}
-            onChange={(field, value) => updateParty("party2", field, value)}
-          />
-
-          <div>
-            <Label htmlFor="purpose">Purpose</Label>
-            <textarea
-              id="purpose"
-              required
-              rows={3}
-              value={input.purpose}
-              onChange={(e) => updateField("purpose", e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="effectiveDate">Effective Date</Label>
-              <input
-                id="effectiveDate"
-                type="date"
-                required
-                value={input.effectiveDate}
-                onChange={(e) => updateField("effectiveDate", e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <Label htmlFor="mndaTerm">MNDA Term (years)</Label>
-              <input
-                id="mndaTerm"
-                type="number"
-                min={1}
-                max={50}
-                required
-                value={input.mndaTermYears}
-                onChange={(e) =>
-                  updateField("mndaTermYears", parsePositiveInt(e.target.value, 1))
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <Label htmlFor="confTerm">Confidentiality Term (years)</Label>
-              <input
-                id="confTerm"
-                type="number"
-                min={1}
-                max={50}
-                required
-                value={input.confidentialityTermYears}
-                onChange={(e) =>
-                  updateField(
-                    "confidentialityTermYears",
-                    parsePositiveInt(e.target.value, 1),
-                  )
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <Label htmlFor="governingLaw">Governing Law (state)</Label>
-              <input
-                id="governingLaw"
-                type="text"
-                required
-                value={input.governingLawState}
-                onChange={(e) => updateField("governingLawState", e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-          </div>
-
-          <div>
-            <Label htmlFor="jurisdiction">Jurisdiction</Label>
-            <input
-              id="jurisdiction"
-              type="text"
-              required
-              placeholder="e.g., New Castle County, Delaware"
-              value={input.jurisdiction}
-              onChange={(e) => updateField("jurisdiction", e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-
-          {error && <p className="text-sm text-red-600">{error}</p>}
-
-          <button
-            type="submit"
-            disabled={sections.length === 0}
-            className="w-full rounded-md bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
+          <div
+            ref={scrollRef}
+            className="flex-1 space-y-4 overflow-y-auto px-5 py-5 text-sm"
           >
-            Download PDF
-          </button>
-        </form>
+            {state.messages.map((m, i) => (
+              <MessageBubble key={i} message={m} />
+            ))}
+            {sending && (
+              <div className="text-xs italic text-slate-400">Assistant is typing...</div>
+            )}
+            {error && (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {error}
+              </div>
+            )}
+          </div>
+          <form
+            className="border-t border-slate-200 p-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send();
+            }}
+          >
+            <div className="flex items-end gap-2">
+              <textarea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+                rows={2}
+                disabled={sending}
+                placeholder="Type a message..."
+                className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500 disabled:bg-slate-50"
+              />
+              <button
+                type="submit"
+                disabled={sending || !draft.trim()}
+                className="rounded-md bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
+              >
+                Send
+              </button>
+            </div>
+          </form>
+        </section>
 
         <section
           aria-label="MNDA preview"
-          className="max-h-[calc(100vh-8rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-8 text-sm leading-relaxed shadow-sm"
+          className="relative h-[calc(100vh-10rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
         >
-          {sections.map((section, idx) => (
-            <div key={section.heading} className={idx === 0 ? "" : "mt-5"}>
-              <h2
-                className={
-                  idx === 0
-                    ? "text-xl font-semibold text-slate-900"
-                    : "text-base font-semibold text-slate-900"
-                }
+          {state.is_complete && (
+            <button
+              onClick={download}
+              className="absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-md transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2"
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className="h-3.5 w-3.5"
               >
-                {section.heading}
-              </h2>
-              {section.body.map((p, i) => (
-                <p key={i} className="mt-2 whitespace-pre-wrap text-slate-700">
-                  {p}
-                </p>
-              ))}
-            </div>
-          ))}
+                <path d="M10 3a.75.75 0 0 1 .75.75v7.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V3.75A.75.75 0 0 1 10 3Z" />
+                <path d="M3.75 14.5a.75.75 0 0 1 .75.75V17h11v-1.75a.75.75 0 0 1 1.5 0v2.5a.75.75 0 0 1-.75.75H3.75a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 1 .75-.75Z" />
+              </svg>
+              Download PDF
+            </button>
+          )}
+          <div className="h-full overflow-y-auto px-8 py-8 pr-6 text-sm leading-relaxed">
+            {state.sections.map((section, idx) => (
+              <div key={section.heading} className={idx === 0 ? "" : "mt-5"}>
+                <h2
+                  className={
+                    idx === 0
+                      ? "text-xl font-semibold text-slate-900"
+                      : "text-base font-semibold text-slate-900"
+                  }
+                >
+                  {section.heading}
+                </h2>
+                {section.body.map((p, i) => (
+                  <p key={i} className="mt-2 whitespace-pre-wrap text-slate-700">
+                    {p}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
         </section>
       </div>
 
-      <footer className="mx-auto max-w-6xl px-6 pb-8 text-xs text-slate-500">
+      <footer className="mx-auto max-w-6xl px-6 pb-6 text-xs text-slate-500">
         Based on the Common Paper Mutual NDA Version 1.0, licensed under{" "}
         <a
           href="https://creativecommons.org/licenses/by/4.0/"
@@ -259,79 +238,17 @@ export default function CreatorPage() {
   );
 }
 
-function Label({
-  htmlFor,
-  children,
-}: {
-  htmlFor: string;
-  children: React.ReactNode;
-}) {
+function MessageBubble({ message }: { message: ChatMessage }) {
+  const isUser = message.role === "user";
   return (
-    <label htmlFor={htmlFor} className="block text-sm font-medium text-slate-800">
-      {children}
-    </label>
-  );
-}
-
-function PartyFieldset({
-  legend,
-  party,
-  onChange,
-}: {
-  legend: string;
-  party: MndaParty;
-  onChange: (field: keyof MndaParty, value: string) => void;
-}) {
-  const idPrefix = slugify(legend);
-  return (
-    <fieldset className="rounded-lg border border-slate-200 p-4">
-      <legend className="px-1 text-sm font-semibold text-slate-900">{legend}</legend>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="sm:col-span-2">
-          <Label htmlFor={`${idPrefix}-company`}>Company / Entity name</Label>
-          <input
-            id={`${idPrefix}-company`}
-            type="text"
-            required
-            value={party.company}
-            onChange={(e) => onChange("company", e.target.value)}
-            className={INPUT_CLASS}
-          />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-name`}>Signatory name</Label>
-          <input
-            id={`${idPrefix}-name`}
-            type="text"
-            required
-            value={party.signatoryName}
-            onChange={(e) => onChange("signatoryName", e.target.value)}
-            className={INPUT_CLASS}
-          />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-title`}>Title</Label>
-          <input
-            id={`${idPrefix}-title`}
-            type="text"
-            required
-            value={party.title}
-            onChange={(e) => onChange("title", e.target.value)}
-            className={INPUT_CLASS}
-          />
-        </div>
-        <div className="sm:col-span-2">
-          <Label htmlFor={`${idPrefix}-address`}>Notice address</Label>
-          <input
-            id={`${idPrefix}-address`}
-            type="text"
-            required
-            value={party.address}
-            onChange={(e) => onChange("address", e.target.value)}
-            className={INPUT_CLASS}
-          />
-        </div>
+    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+      <div
+        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 ${
+          isUser ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-900"
+        }`}
+      >
+        {message.content}
       </div>
-    </fieldset>
+    </div>
   );
 }

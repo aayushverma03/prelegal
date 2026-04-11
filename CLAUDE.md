@@ -20,10 +20,11 @@ Always use the sportsiqtech workspace and project key `PL` when interacting with
 
 - `templates/` — open-license legal document templates in markdown. Added in PL-1.
 - `catalog.json` — index of every template with category, source, filename, and license.
-- `frontend/` — Next.js 15 app (PL-2, refactored in PL-3).
-- `backend/` — FastAPI + SQLModel + SQLite (PL-3).
+- `frontend/` — Next.js 15 app (PL-2, refactored in PL-3, chat UI in PL-4).
+- `backend/` — FastAPI + SQLModel + SQLite (PL-3, OpenAI chat in PL-4).
 - `Dockerfile` — multi-stage single-image build running Next.js + FastAPI (PL-3).
 - `scripts/` — `start.sh`, `stop.sh`, `entrypoint.sh`.
+- `.env` (repo root, gitignored) — holds `OPENAI_API_KEY`. `scripts/start.sh` passes it through to the container via `--env-file`.
 
 ## Frontend (`frontend/`)
 
@@ -33,9 +34,9 @@ Always use the sportsiqtech workspace and project key `PL` when interacting with
 - `app/page.tsx` — landing page.
 - `app/login/page.tsx`, `app/signup/page.tsx` — auth pages (Suspense-wrapped).
 - `app/_components/auth-form.tsx` — shared signup/login form.
-- `app/creator/page.tsx` — MNDA creator (gated by `pl_session` cookie).
-- `lib/mnda-template.ts` — `MndaInput`/`MndaSection` types and `defaultMndaInput`. Section building is server-side.
-- `lib/api.ts` — fetch wrapper calling `/api/*` with `credentials: "include"`.
+- `app/creator/page.tsx` — chat-driven MNDA creator (PL-4). Chat pane on the left, live preview on the right, download button overlaid on the preview once `is_complete` is true.
+- `lib/mnda-template.ts` — `MndaInput`/`MndaSection`/`MndaParty` types and `defaultMndaInput`. Section building is server-side.
+- `lib/api.ts` — fetch wrapper calling `/api/*` with `credentials: "include"`. Includes `chatState`/`chatSend`/`chatReset`.
 - `lib/pdf.ts` — `downloadMndaPdf` using jspdf (PDF generation stays client-side).
 - `middleware.ts` — redirects unauthenticated `/creator` → `/login?next=...`.
 - `next.config.ts` — rewrites `/api/:path*` → `${BACKEND_URL}/api/:path*` (default `http://127.0.0.1:8000`).
@@ -51,17 +52,19 @@ Node is provided via nvm at `~/.nvm/versions/node/v24.14.1/`. Prepend it to `PAT
 
 ## Backend (`backend/`)
 
-**Stack:** Python 3.12, FastAPI, SQLModel, SQLite, bcrypt. Managed with `uv`.
+**Stack:** Python 3.12, FastAPI, SQLModel, SQLite, bcrypt, OpenAI SDK. Managed with `uv`.
 
 **Structure:**
 - `app/main.py` — FastAPI app, lifespan `init_db()`, router mounts.
-- `app/config.py` — env-based settings (`DATABASE_URL`, `SESSION_SECRET`, Google client id/secret).
+- `app/config.py` — env-based settings. Reads `../.env` and `.env` so the repo-root `.env` works from `backend/` too.
 - `app/db.py` — SQLModel engine + `init_db` + `get_db` dep.
-- `app/models.py` — `User`, `Session` tables.
+- `app/models.py` — `User`, `Session`, `MndaDraft` tables.
 - `app/sessions.py` — server-side session table + `pl_session` httpOnly cookie + `current_user` dep.
 - `app/auth.py` — `/api/auth/{signup,login,logout,me}`. `/api/auth/google/{start,callback}` return 501 (placeholder).
-- `app/mnda.py` — `POST /api/mnda/build` (auth-gated) ports `buildMndaSections` to Python.
-- `tests/test_smoke.py` — pytest end-to-end smoke (health, auth, gated build).
+- `app/mnda.py` — `POST /api/mnda/build` and `build_sections(input)` (Python port of the MNDA template).
+- `app/llm.py` — OpenAI wrapper + `update_mnda_fields` tool definition + agent loop (≤3 iterations per turn). Uses `gpt-4.1-mini` by default, overridable via `OPENAI_MODEL`.
+- `app/chat.py` — `/api/chat/{state,message,reset}`, all auth-gated. One `MndaDraft` row per user, stores `input_json` + `messages_json`. Returns `{messages, input, sections, is_complete}`. Chat routes return 503 if `OPENAI_API_KEY` is missing.
+- `tests/test_smoke.py` — pytest smoke (health, auth, gated build, chat state/reset, 503 path).
 
 **Commands (run from `backend/`):**
 ```

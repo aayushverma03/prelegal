@@ -1,5 +1,7 @@
 """MNDA section builder endpoint. Ports buildMndaSections from the frontend."""
+import json
 from datetime import date
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -26,6 +28,33 @@ class MndaInput(BaseModel):
     confidentialityTermYears: int = Field(default=1, ge=1, le=50)
     governingLawState: str = ""
     jurisdiction: str = ""
+
+
+_PARTY_FIELDS = {"company", "signatoryName", "title", "address"}
+
+
+def is_complete(inp: MndaInput) -> bool:
+    """True when all fields required for a downloadable MNDA are filled."""
+    for party in (inp.party1, inp.party2):
+        if not (party.company and party.signatoryName and party.title and party.address):
+            return False
+    return bool(inp.purpose)
+
+
+def apply_tool_args(draft: MndaInput, raw_json: str) -> MndaInput:
+    """Merge an `update_mnda_fields` tool-call payload into a draft and return the new input."""
+    args: dict[str, Any] = json.loads(raw_json or "{}")
+    data = draft.model_dump()
+    for key, value in args.items():
+        if value is None:
+            continue
+        if key.startswith(("party1_", "party2_")):
+            which, _, field = key.partition("_")
+            if field in _PARTY_FIELDS:
+                data[which][field] = value
+        else:
+            data[key] = value
+    return MndaInput.model_validate(data)
 
 
 class MndaSection(BaseModel):

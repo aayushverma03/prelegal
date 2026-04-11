@@ -1,8 +1,9 @@
-"""End-to-end smoke: health, auth, gated MNDA build."""
+"""End-to-end smoke: health, auth, gated MNDA build, chat plumbing."""
 import os
 import tempfile
 
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mktemp(suffix='.db')}"
+os.environ["OPENAI_API_KEY"] = ""  # force the 503 path in chat tests
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -72,3 +73,64 @@ def test_bad_login():
         json={"email": "nobody@example.com", "password": "xxxxxxxx"},
     )
     assert r.status_code == 401
+
+
+def test_chat_requires_auth():
+    client.cookies.clear()
+    assert client.get("/api/chat/state").status_code == 401
+    assert client.post("/api/chat/message", json={"content": "hi"}).status_code == 401
+
+
+def test_chat_state_creates_draft_and_reset_rotates_it():
+    creds = {"email": "chat@example.com", "password": "secret12345"}
+    assert client.post("/api/auth/signup", json=creds).status_code == 201
+
+    r = client.get("/api/chat/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["messages"]) == 1
+    assert body["messages"][0]["role"] == "assistant"
+    assert body["is_complete"] is False
+    assert body["input"]["governingLawState"] == "Delaware"
+    assert body["sections"][0]["heading"] == "Mutual Non-Disclosure Agreement"
+
+    # No OPENAI key -> 503
+    r = client.post("/api/chat/message", json={"content": "Acme Inc"})
+    assert r.status_code == 503
+
+    # Empty message -> 422 (caught before LLM)
+    r = client.post("/api/chat/message", json={"content": "   "})
+    assert r.status_code == 422
+
+    # Reset leaves a single greeting message
+    r = client.post("/api/chat/reset")
+    assert r.status_code == 200
+    assert len(r.json()["messages"]) == 1
+
+    client.post("/api/auth/logout")
+
+
+def test_is_complete_logic():
+    from app.mnda import MndaInput, Party, apply_tool_args, is_complete
+
+    empty = MndaInput(party1=Party(), party2=Party())
+    assert is_complete(empty) is False
+
+    filled_party = Party(company="A", signatoryName="B", title="C", address="D")
+    almost = MndaInput(party1=filled_party, party2=filled_party, purpose="")
+    assert is_complete(almost) is False
+
+    full = MndaInput(party1=filled_party, party2=filled_party, purpose="Eval")
+    assert is_complete(full) is True
+
+    patched = apply_tool_args(
+        empty,
+        '{"party1_company": "Acme", "party1_signatoryName": "A", '
+        '"party1_title": "CEO", "party1_address": "1 A St", '
+        '"party2_company": "Globex", "party2_signatoryName": "B", '
+        '"party2_title": "CTO", "party2_address": "2 B Rd", '
+        '"purpose": "Eval"}',
+    )
+    assert is_complete(patched) is True
+    assert patched.party1.company == "Acme"
+    assert patched.party2.address == "2 B Rd"
