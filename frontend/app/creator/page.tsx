@@ -3,8 +3,29 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type ChatMessage, type ChatState } from "@/lib/api";
-import type { MndaInput } from "@/lib/mnda-template";
+import type { MndaInput, MndaSection } from "@/lib/mnda-template";
 import { downloadMndaPdf } from "@/lib/pdf";
+
+type FieldStatus = { label: string; filled: boolean };
+
+const REQUIRED_FIELDS: Array<{
+  label: string;
+  get: (i: MndaInput) => string;
+}> = [
+  { label: "Party 1 company", get: (i) => i.party1.company },
+  { label: "Party 1 signatory", get: (i) => i.party1.signatoryName },
+  { label: "Party 1 title", get: (i) => i.party1.title },
+  { label: "Party 1 address", get: (i) => i.party1.address },
+  { label: "Party 2 company", get: (i) => i.party2.company },
+  { label: "Party 2 signatory", get: (i) => i.party2.signatoryName },
+  { label: "Party 2 title", get: (i) => i.party2.title },
+  { label: "Party 2 address", get: (i) => i.party2.address },
+  { label: "Purpose", get: (i) => i.purpose },
+];
+
+function fieldStatus(input: MndaInput): FieldStatus[] {
+  return REQUIRED_FIELDS.map((f) => ({ label: f.label, filled: Boolean(f.get(input)) }));
+}
 
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -182,43 +203,40 @@ export default function CreatorPage() {
           aria-label="MNDA preview"
           className="relative h-[calc(100vh-10rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
         >
-          {state.is_complete && (
-            <button
-              onClick={download}
-              className="absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-md transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2"
+          <button
+            onClick={download}
+            disabled={!state.is_complete}
+            title={
+              state.is_complete
+                ? "Download your MNDA as PDF"
+                : `${state.total_count - state.filled_count} more field(s) needed`
+            }
+            className={`absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium shadow-md transition focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 ${
+              state.is_complete
+                ? "bg-slate-900 text-white hover:bg-slate-800"
+                : "cursor-not-allowed bg-slate-200 text-slate-400"
+            }`}
+          >
+            <svg
+              aria-hidden
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className="h-3.5 w-3.5"
             >
-              <svg
-                aria-hidden
-                viewBox="0 0 20 20"
-                fill="currentColor"
-                className="h-3.5 w-3.5"
-              >
-                <path d="M10 3a.75.75 0 0 1 .75.75v7.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V3.75A.75.75 0 0 1 10 3Z" />
-                <path d="M3.75 14.5a.75.75 0 0 1 .75.75V17h11v-1.75a.75.75 0 0 1 1.5 0v2.5a.75.75 0 0 1-.75.75H3.75a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 1 .75-.75Z" />
-              </svg>
-              Download PDF
-            </button>
+              <path d="M10 3a.75.75 0 0 1 .75.75v7.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V3.75A.75.75 0 0 1 10 3Z" />
+              <path d="M3.75 14.5a.75.75 0 0 1 .75.75V17h11v-1.75a.75.75 0 0 1 1.5 0v2.5a.75.75 0 0 1-.75.75H3.75a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 1 .75-.75Z" />
+            </svg>
+            Download PDF
+          </button>
+          {state.is_complete ? (
+            <MndaDocument sections={state.sections} />
+          ) : (
+            <PreviewEmptyState
+              filled={state.filled_count}
+              total={state.total_count}
+              statuses={fieldStatus(state.input)}
+            />
           )}
-          <div className="h-full overflow-y-auto px-8 py-8 pr-6 text-sm leading-relaxed">
-            {state.sections.map((section, idx) => (
-              <div key={section.heading} className={idx === 0 ? "" : "mt-5"}>
-                <h2
-                  className={
-                    idx === 0
-                      ? "text-xl font-semibold text-slate-900"
-                      : "text-base font-semibold text-slate-900"
-                  }
-                >
-                  {section.heading}
-                </h2>
-                {section.body.map((p, i) => (
-                  <p key={i} className="mt-2 whitespace-pre-wrap text-slate-700">
-                    {p}
-                  </p>
-                ))}
-              </div>
-            ))}
-          </div>
         </section>
       </div>
 
@@ -248,6 +266,102 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         }`}
       >
         {message.content}
+      </div>
+    </div>
+  );
+}
+
+function MndaDocument({ sections }: { sections: MndaSection[] }) {
+  return (
+    <div className="h-full overflow-y-auto px-8 py-8 pr-6 text-sm leading-relaxed">
+      {sections.map((section, idx) => (
+        <div key={section.heading} className={idx === 0 ? "" : "mt-5"}>
+          <h2
+            className={
+              idx === 0
+                ? "text-xl font-semibold text-slate-900"
+                : "text-base font-semibold text-slate-900"
+            }
+          >
+            {section.heading}
+          </h2>
+          {section.body.map((p, i) => (
+            <p key={i} className="mt-2 whitespace-pre-wrap text-slate-700">
+              {p}
+            </p>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PreviewEmptyState({
+  filled,
+  total,
+  statuses,
+}: {
+  filled: number;
+  total: number;
+  statuses: FieldStatus[];
+}) {
+  const pct = total > 0 ? Math.round((filled / total) * 100) : 0;
+  const remaining = total - filled;
+  return (
+    <div className="flex h-full items-center justify-center px-8 py-10">
+      <div className="w-full max-w-sm">
+        <p className="text-sm font-medium text-slate-900">
+          Your Mutual NDA will appear here.
+        </p>
+        <p className="mt-1.5 text-xs text-slate-500">
+          Answer the remaining {remaining === 1 ? "question" : "questions"} in
+          chat to see your document.
+        </p>
+        <div className="mt-5 flex items-center justify-between text-xs font-medium text-slate-700">
+          <span>
+            {filled} of {total} fields
+          </span>
+          <span className="tabular-nums text-slate-500">{pct}%</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-valuenow={filled}
+          aria-valuemin={0}
+          aria-valuemax={total}
+          className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200"
+        >
+          <div
+            className="h-full rounded-full bg-slate-900 transition-[width] duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <ul className="mt-6 space-y-1.5 text-left text-xs">
+          {statuses.map((s) => (
+            <li key={s.label} className="flex items-center gap-2.5">
+              <span
+                aria-hidden
+                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                  s.filled
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-300 bg-white"
+                }`}
+              >
+                {s.filled && (
+                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-2.5 w-2.5">
+                    <path
+                      fillRule="evenodd"
+                      d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0Z"
+                      clipRule="evenodd"
+                    />
+                  </svg>
+                )}
+              </span>
+              <span className={s.filled ? "text-slate-900" : "text-slate-500"}>
+                {s.label}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

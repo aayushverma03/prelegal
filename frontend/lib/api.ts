@@ -25,6 +25,8 @@ export type ChatState = {
   input: MndaInput;
   sections: MndaSection[];
   is_complete: boolean;
+  filled_count: number;
+  total_count: number;
 };
 
 export const api = {

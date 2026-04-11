@@ -10,7 +10,7 @@ from sqlmodel import Session as DbSession, select
 
 from . import llm
 from .db import get_db
-from .mnda import MndaInput, MndaSection, build_sections, is_complete
+from .mnda import MndaInput, MndaSection, build_sections, completion_count, is_complete
 from .models import MndaDraft, User, utcnow
 from .sessions import current_user
 
@@ -27,6 +27,8 @@ class ChatState(BaseModel):
     input: MndaInput
     sections: list[MndaSection]
     is_complete: bool
+    filled_count: int
+    total_count: int
 
 
 class ChatIn(BaseModel):
@@ -68,11 +70,14 @@ def _load_or_create(db: DbSession, user_id: int) -> MndaDraft:
 def _to_state(draft: MndaDraft) -> ChatState:
     inp = MndaInput.model_validate_json(draft.input_json)
     messages = [ChatMessage(**m) for m in json.loads(draft.messages_json)]
+    filled, total = completion_count(inp)
     return ChatState(
         messages=messages,
         input=inp,
         sections=build_sections(inp),
-        is_complete=is_complete(inp),
+        is_complete=filled == total,
+        filled_count=filled,
+        total_count=total,
     )
 
 

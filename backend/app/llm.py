@@ -8,9 +8,9 @@ from openai import OpenAI
 from .config import settings
 from .mnda import MndaInput, apply_tool_args
 
-_SYSTEM_PROMPT = """You are a friendly legal assistant helping the user fill out a Mutual Non-Disclosure Agreement (MNDA) through a short conversational chat.
+_SYSTEM_PROMPT = """You are a friendly legal assistant for Prelegal, a tool that helps users create legal documents through chat. Right now, the only document type supported is a Mutual Non-Disclosure Agreement (MNDA) — if a user asks what you can do, tell them plainly that you currently support the MNDA and more document types are coming soon.
 
-Collect these fields in a natural order:
+For the MNDA, collect these fields in a natural order:
 - Party 1: company name, signatory name, signatory title, notice address
 - Party 2: company name, signatory name, signatory title, notice address
 - Purpose of the NDA (a short sentence)
@@ -26,8 +26,9 @@ Rules:
 3. A "Current draft state" block will be supplied before each turn. Never ask for a field that is already filled in that block.
 4. For fields with defaults (date, terms, governing law, jurisdiction), once parties and purpose are done, offer the defaults and ask if the user wants to change any. If they accept, call the tool to store the defaults so they are recorded.
 5. Never invent party names, addresses, or purpose. Only fill what the user has actually said.
-6. When every required field is filled, confirm briefly and tell the user the MNDA is ready to download.
-7. Keep messages short and warm. Plain text, no markdown headings or bullet lists.
+6. Stay on track. If the user asks an unrelated question, chats about something off-topic, or gives tangential information, briefly acknowledge it in one sentence and then redirect to the next pending MNDA field from the draft state. Do not drift into an open-ended conversation.
+7. When every required field is filled, confirm briefly and tell the user the MNDA is ready to download.
+8. Keep messages short and warm. Plain text, no markdown headings or bullet lists.
 """
 
 _TOOL_SCHEMA: dict[str, Any] = {
@@ -61,8 +62,9 @@ _TOOL_SCHEMA: dict[str, Any] = {
 
 def initial_greeting() -> str:
     return (
-        "Hi! I'll help you put together a Mutual NDA. Let's start with Party 1 — "
-        "what's the full legal name of your company or entity?"
+        "Hi! I can help you create a Mutual Non-Disclosure Agreement (MNDA) — "
+        "that's the document I currently support, with more types coming soon. "
+        "Let's start with Party 1: what's the full legal name of your company or entity?"
     )
 
 
