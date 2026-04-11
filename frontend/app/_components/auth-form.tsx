@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 type Mode = "login" | "signup";
 
 const INPUT_CLASS =
-  "mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500";
+  "mt-1.5 w-full rounded-md border border-ink-900/15 bg-white px-3 py-2.5 text-sm text-ink-900 shadow-sm placeholder:text-ink-400 transition focus:border-ink-900/40 focus:outline-none focus:ring-2 focus:ring-ink-900/10";
 
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
@@ -22,6 +22,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [busy, setBusy] = useState(false);
 
   const title = mode === "login" ? "Sign in" : "Create account";
+  const lede =
+    mode === "login"
+      ? "Welcome back to LexDraft."
+      : "Start drafting with LexDraft.";
   const alt = mode === "login"
     ? { label: "Create an account", href: "/signup" }
     : { label: "Already have an account? Sign in", href: "/login" };
@@ -43,64 +47,88 @@ export function AuthForm({ mode }: { mode: Mode }) {
   };
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
-      <div className="mx-auto max-w-md px-6 py-16">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <form
-          onSubmit={submit}
-          className="mt-6 space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+    <main className="min-h-screen bg-bone-50 text-ink-900">
+      <div className="mx-auto flex min-h-screen max-w-md flex-col px-6 py-10">
+        <Link
+          href="/"
+          className="font-serif text-xl font-semibold tracking-tight text-ink-900"
         >
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-slate-800">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-slate-800">
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full rounded-md bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
+          LexDraft
+        </Link>
+        <div className="flex flex-1 flex-col justify-center">
+          <h1 className="font-serif text-3xl font-semibold tracking-tight">
+            {title}
+          </h1>
+          <p className="mt-2 text-sm text-ink-600">{lede}</p>
+          <form
+            onSubmit={submit}
+            className="mt-8 space-y-5 rounded-xl border border-ink-900/10 bg-white p-6 shadow-[0_1px_0_0_rgba(14,21,36,0.04)]"
           >
-            {busy ? "Working..." : title}
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Google sign-in coming soon"
-            className="w-full rounded-md border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-500"
-          >
-            Continue with Google (coming soon)
-          </button>
-          <div className="text-sm">
-            <Link href={alt.href} className="text-slate-700 underline hover:text-slate-900">
+            <div>
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-ink-800"
+              >
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-ink-800"
+              >
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+            {error && (
+              <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-md bg-ink-900 px-4 py-2.5 text-sm font-medium text-bone-50 shadow-sm transition hover:bg-ink-800 disabled:opacity-60"
+            >
+              {busy ? "Working..." : title}
+            </button>
+            <button
+              type="button"
+              disabled
+              title="Google sign-in coming soon"
+              className="w-full rounded-md border border-ink-900/10 bg-white px-4 py-2.5 text-sm font-medium text-ink-400"
+            >
+              Continue with Google (coming soon)
+            </button>
+          </form>
+          <div className="mt-5 text-sm">
+            <Link
+              href={alt.href}
+              className="text-ink-600 underline decoration-ink-900/25 underline-offset-4 transition hover:text-ink-900 hover:decoration-ink-900/60"
+            >
               {alt.label}
             </Link>
           </div>
-        </form>
+        </div>
       </div>
     </main>
   );

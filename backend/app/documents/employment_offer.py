@@ -123,7 +123,7 @@ def render(fields: dict[str, str | int]) -> list[Section]:
             heading="Attribution",
             body=[
                 "Based on the OpenAgreements Employment Offer Letter v1.1, free to use under "
-                "CC BY 4.0. Modified by Prelegal. Not legal advice."
+                "CC BY 4.0. Modified by LexDraft. Not legal advice."
             ],
         ),
     ]

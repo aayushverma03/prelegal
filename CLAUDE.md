@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Prelegal is a project managed under the **sportsiqtech** Atlassian workspace.
+Prelegal is a project managed under the **sportsiqtech** Atlassian workspace. The product shipped from this project is branded **LexDraft** (starting PL-6) — use "Prelegal" only for repo/Jira/internal references, and "LexDraft" in all user-facing copy, metadata, UI, and generated document attribution.
 
 ## Jira Integration
 
@@ -20,8 +20,8 @@ Always use the sportsiqtech workspace and project key `PL` when interacting with
 
 - `templates/` — open-license legal document templates in markdown. Added in PL-1.
 - `catalog.json` — index of every template with category, source, filename, and license.
-- `frontend/` — Next.js 15 app (PL-2, refactored in PL-3, chat UI in PL-4, multi-document creator in PL-5).
-- `backend/` — FastAPI + SQLModel + SQLite (PL-3, OpenAI chat in PL-4, multi-document framework in PL-5).
+- `frontend/` — Next.js 15 app (PL-2, refactored in PL-3, chat UI in PL-4, multi-document creator in PL-5, multi-draft + rebrand in PL-6).
+- `backend/` — FastAPI + SQLModel + SQLite (PL-3, OpenAI chat in PL-4, multi-document framework in PL-5, multi-draft + drafts API in PL-6).
 - `Dockerfile` — multi-stage single-image build running Next.js + FastAPI (PL-3).
 - `scripts/` — `start.sh`, `stop.sh`, `entrypoint.sh`.
 - `.env` (repo root, gitignored) — holds `OPENAI_API_KEY`. `scripts/start.sh` passes it through to the container via `--env-file`.
@@ -54,16 +54,16 @@ Node is provided via nvm at `~/.nvm/versions/node/v24.14.1/`. Prepend it to `PAT
 **Stack:** Python 3.12, FastAPI, SQLModel, SQLite, bcrypt, OpenAI SDK. Managed with `uv`.
 
 **Structure:**
-- `app/main.py` — FastAPI app, lifespan `init_db()`, router mounts (auth, chat, documents).
+- `app/main.py` — FastAPI app, lifespan `init_db()`, router mounts (auth, chat, drafts, documents).
 - `app/config.py` — env-based settings. Reads `../.env` and `.env` so the repo-root `.env` works from `backend/` too.
-- `app/db.py` — SQLModel engine + `init_db` + `get_db` dep. `init_db` drops the obsolete `mnda_draft` table from PL-4.
-- `app/models.py` — `User`, `Session`, `DocumentDraft` tables.
+- `app/db.py` — SQLModel engine + `init_db` + `get_db` dep. `init_db` drops the obsolete PL-4 `mnda_draft` table and performs the PL-6 `document_draft` schema migration (captures legacy single-per-user rows, lets SQLModel rebuild the table with `title`/`is_active`, reinserts them as the user's active draft).
+- `app/models.py` — `User`, `Session`, `DocumentDraft` tables. `DocumentDraft` is many-per-user with `title`, `is_active`, `created_at`, `updated_at` (PL-6).
 - `app/sessions.py` — server-side session table + `pl_session` httpOnly cookie + `current_user` dep.
 - `app/auth.py` — `/api/auth/{signup,login,logout,me}`. `/api/auth/google/{start,callback}` return 501 (placeholder).
 - `app/documents/` — per-document definitions (PL-5). `types.py` holds `DocumentType`/`FieldSpec`/`Section` dataclasses and shared render helpers (`fmt_long_date`, `coerce_int`, `unit_word`, `field_value`). `registry.py` builds `REGISTRY: dict[id, DocumentType]` from the 6 document modules and exposes `completion_count`/`is_complete`/`field_is_filled`. The 6 per-document files (`mnda.py`, `employment_offer.py`, `cloud_service.py`, `dpa.py`, `design_partner.py`, `ai_addendum.py`) each export a `DOCUMENT = DocumentType(...)` constant with a deterministic `render(fields)` function.
-- `app/llm.py` — OpenAI client singleton + two-phase agent: `run_selection_turn` (picks the document type via `select_document_type` or `suggest_alternative` tools) and `run_collection_turn` (dynamic `update_fields` tool built from the active `DocumentType.fields`). Uses `gpt-4.1-mini` by default, overridable via `OPENAI_MODEL`.
-- `app/chat.py` — `/api/chat/{state,message,reset}` (all auth-gated) plus a second router for `/api/documents`. One `DocumentDraft` row per user, stores `document_type_id`, `fields_json`, and `messages_json`. `/api/chat/state` returns `{messages, document_type_id, document_name, fields, field_specs, sections, filename_slug, is_complete, filled_count, total_count}`. Chat routes return 503 if `OPENAI_API_KEY` is missing.
-- `tests/test_smoke.py` — pytest smoke (health, auth, documents listing, chat state/reset, 503 path, per-document render sanity).
+- `app/llm.py` — OpenAI client singleton + two-phase agent: `run_selection_turn` (picks the document type via `select_document_type` or `suggest_alternative` tools) and `run_collection_turn` (dynamic `update_fields` tool built from the active `DocumentType.fields`). Uses `gpt-4.1-mini` by default, overridable via `OPENAI_MODEL`. The selection prompt answers "what can you build?" with supported documents by name + category and invites the user to describe their situation for a best-fit recommendation.
+- `app/chat.py` — hosts three routers: `/api/chat/{state,message,reset}`, `/api/drafts` (list/create/activate/rename/delete), and `/api/documents` (supported document listing). Every user can have many `DocumentDraft` rows; exactly one is `is_active` at a time and chat routes operate on that active draft. `ChatState` includes `draft_id` and `title` on top of the PL-5 fields. Selecting a document type auto-titles the active draft if it still has the default "Untitled draft" name. Chat routes return 503 if `OPENAI_API_KEY` is missing. All routes are auth-gated.
+- `tests/test_smoke.py` — pytest smoke (health, auth, documents listing, chat state/reset, 503 path, per-document render sanity, drafts CRUD lifecycle, per-user draft isolation).
 
 **Commands (run from `backend/`):**
 ```

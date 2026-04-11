@@ -228,7 +228,7 @@ def render(fields: dict[str, str | int]) -> list[Section]:
             body=[
                 "Based on the Common Paper Mutual NDA Version 1.0 "
                 "(https://commonpaper.com/standards/mutual-nda/1.0), licensed under CC BY 4.0. "
-                "Modified by Prelegal."
+                "Modified by LexDraft."
             ],
         ),
     ]

@@ -5,6 +5,8 @@ export type FieldSpec = { name: string; label: string; filled: boolean };
 export type Section = { heading: string; body: string[] };
 
 export type ChatState = {
+  draft_id: number;
+  title: string;
   messages: ChatMessage[];
   document_type_id: string | null;
   document_name: string | null;
@@ -15,6 +17,18 @@ export type ChatState = {
   is_complete: boolean;
   filled_count: number;
   total_count: number;
+};
+
+export type DraftSummary = {
+  id: number;
+  title: string;
+  document_type_id: string | null;
+  document_name: string | null;
+  is_active: boolean;
+  is_complete: boolean;
+  filled_count: number;
+  total_count: number;
+  updated_at: string;
 };
 
 export type DocumentSummary = {
@@ -65,4 +79,15 @@ export const api = {
     }),
   chatReset: () => request<ChatState>("/api/chat/reset", { method: "POST" }),
   listDocuments: () => request<DocumentSummary[]>("/api/documents"),
+  listDrafts: () => request<DraftSummary[]>("/api/drafts"),
+  createDraft: () => request<ChatState>("/api/drafts", { method: "POST" }),
+  activateDraft: (id: number) =>
+    request<ChatState>(`/api/drafts/${id}/activate`, { method: "POST" }),
+  renameDraft: (id: number, title: string) =>
+    request<DraftSummary>(`/api/drafts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
+  deleteDraft: (id: number) =>
+    request<void>(`/api/drafts/${id}`, { method: "DELETE" }),
 };

@@ -26,8 +26,11 @@ class Session(SQLModel, table=True):
 class DocumentDraft(SQLModel, table=True):
     __tablename__ = "document_draft"
     id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="user.id", index=True, unique=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    title: str = "Untitled draft"
     document_type_id: str | None = None
     fields_json: str = "{}"
     messages_json: str = "[]"
+    is_active: bool = Field(default=False, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

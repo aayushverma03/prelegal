@@ -107,7 +107,7 @@ def render(fields: dict[str, str | int]) -> list[Section]:
             body=[
                 "Based on the Common Paper Design Partner Agreement Standard Terms "
                 "(https://commonpaper.com/standards/design-partner-agreement/), licensed under "
-                "CC BY 4.0. Modified by Prelegal. Not legal advice."
+                "CC BY 4.0. Modified by LexDraft. Not legal advice."
             ],
         ),
     ]
