@@ -21,3 +21,12 @@ class Session(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
+
+
+class MndaDraft(SQLModel, table=True):
+    __tablename__ = "mnda_draft"
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True, unique=True)
+    input_json: str
+    messages_json: str
+    updated_at: datetime = Field(default_factory=utcnow)

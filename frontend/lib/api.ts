@@ -19,6 +19,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type MeResponse = { id: number; email: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatState = {
+  messages: ChatMessage[];
+  input: MndaInput;
+  sections: MndaSection[];
+  is_complete: boolean;
+};
 
 export const api = {
   me: () => request<MeResponse>("/api/auth/me"),
@@ -33,9 +40,11 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
-  buildMnda: (input: MndaInput) =>
-    request<{ sections: MndaSection[] }>("/api/mnda/build", {
+  chatState: () => request<ChatState>("/api/chat/state"),
+  chatSend: (content: string) =>
+    request<ChatState>("/api/chat/message", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ content }),
     }),
+  chatReset: () => request<ChatState>("/api/chat/reset", { method: "POST" }),
 };
